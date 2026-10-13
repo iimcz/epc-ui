@@ -5,10 +5,110 @@
 	import { Dialog, Portal } from "@skeletonlabs/skeleton-svelte";
 	import XIcon from "@lucide/svelte/icons/x";
 	import type { Game } from "$lib/game";
+	import type { StreamSession } from "$lib/stream";
+	import type { StreamStatusDto } from "$lib/api-types";
 
-	let { data: game, form }: { data: Game; form: { message?: string } | undefined } = $props();
+	let {
+		data,
+		form
+	}: {
+		data: { game: Game; session: StreamSession | null };
+		form:
+			| {
+					startedSession?: StreamSession;
+					message?: string;
+					stopped?: boolean;
+			  }
+			| undefined;
+	} = $props();
 
-	// Save file list (placeholder data)
+	// Live session state, updated by the polling loop.
+	let session = $state<StreamSession | null>(data.session);
+	let pollError = $state<string | null>(null);
+
+	// Stable session ID for the polling effect. Separate from `session` (which is
+	// reassigned on every poll) so the effect doesn't re-run and reset the interval.
+	// Updated when a session starts (form action) or ends (404 / stop action).
+	let pollSessionId = $state<string | null>(data.session?.id ?? null);
+
+	// True while the ?/start form action is in flight (prevents double-clicks).
+	let starting = $state(false);
+
+	// Apply action results to the session state.
+	$effect(() => {
+		if (form?.startedSession) {
+			session = form.startedSession;
+			pollSessionId = form.startedSession.id;
+			pollError = null;
+		}
+		if (form?.stopped) {
+			session = null;
+			pollSessionId = null;
+		}
+	});
+
+	// ── Polling + keep-alive ──────────────────────────────────────────────────
+	// The station's ping endpoint returns the full session DTO, so each poll both
+	// refreshes the UI and resets the session's idle-timeout lease (default 300s).
+	const POLL_INTERVAL_MS = 5_000;
+
+	$effect(() => {
+		const sessionId = pollSessionId;
+		if (!sessionId) return;
+
+		let sessionEnded = false;
+
+		const poll = async () => {
+			if (sessionEnded) return;
+			try {
+				const response = await fetch(`/ui-api/stream/${sessionId}?action=ping`, { method: "POST" });
+				if (response.status === 404) {
+					// Session ended (stopped, failed, or idle-expired) — stop polling
+					// and show the Start button again.
+					sessionEnded = true;
+					pollError = "Session ended.";
+					session = null;
+					pollSessionId = null;
+					return;
+				}
+				if (!response.ok) throw new Error(`HTTP ${response.status}`);
+				const dto = (await response.json()) as StreamStatusDto;
+				session = {
+					...session!,
+					status: dto.status as StreamSession["status"],
+					outputs: dto.outputs,
+					emulationSupported: dto.emulationSupported
+				};
+				pollError = null;
+			} catch {
+				pollError = "Lost connection to the station.";
+			}
+		};
+
+		const interval = setInterval(poll, POLL_INTERVAL_MS);
+		return () => clearInterval(interval);
+	});
+
+	// ── Stop session on navigate-away (best effort) ───────────────────────────
+	let stopSent = false;
+	async function stopSessionBestEffort() {
+		if (stopSent || !session) return;
+		stopSent = true;
+		try {
+			await fetch(`/ui-api/stream/${session.id}?action=stop`, { method: "POST", keepalive: true });
+		} catch {
+			// Page is unloading — the station's idle timeout will clean up.
+		}
+	}
+
+	beforeNavigate(({ to }) => {
+		// Don't stop when staying on the same stream page (e.g. non-JS form submission
+		// to ?/pair or ?/stop — the action itself handles the session).
+		if (to?.url.pathname === `/stream/${data.game.id}`) return;
+		stopSessionBestEffort();
+	});
+
+	// ── Save file list (placeholder data — no save API on the backend yet) ────
 	const saveFiles = [
 		{ id: 1, name: "Save 1", date: "2026-08-10 14:32" },
 		{ id: 2, name: "Save 2", date: "2026-08-09 20:15" }
@@ -26,13 +126,9 @@
 		showSaveModal = true;
 	}
 
-	beforeNavigate(({ to }) => {
-		if (to?.route?.id === `/stream/${game.id}`) return;
-		handleNavigateAway();
-	});
-
-	function handleNewSave() {
-		// TODO: Create new save file
+	async function handleNewSave() {
+		// TODO: Create new save file (no save API on the backend yet)
+		await stopSessionBestEffort();
 		goto(resolve("/games"));
 	}
 
@@ -41,19 +137,23 @@
 		showOverwriteModal = true;
 	}
 
-	function confirmOverwrite() {
-		// TODO: Overwrite save file
+	async function confirmOverwrite() {
+		// TODO: Overwrite save file (no save API on the backend yet)
+		await stopSessionBestEffort();
 		goto(resolve("/games"));
 	}
 
-	function handleQuit() {
-		// TODO: Quit without saving
+	async function handleQuit() {
+		await stopSessionBestEffort();
 		goto(resolve("/games"));
 	}
+
+	const sunshineOutput = $derived(session?.outputs.find((o) => o.requiresPinPairing));
+	const rdpOutput = $derived(session?.outputs.find((o) => o.id === "rdp"));
 </script>
 
 <svelte:head>
-	<title>{game.name} — Stream — Emulation Station</title>
+	<title>{data.game.name} — Stream — Emulation Station</title>
 </svelte:head>
 
 <div class="container mx-auto max-w-4xl px-4 py-6">
@@ -65,55 +165,169 @@
 		← Back to Game Library
 	</button>
 
-	<h1 class="mb-2 text-3xl font-bold">{game.name}</h1>
+	<h1 class="mb-2 text-3xl font-bold">{data.game.name}</h1>
 
-	<div class="mb-8 overflow-hidden rounded-lg border border-surface-300">
-		<!-- Placeholder for the remote stream iframe -->
-		<img src="/fff.png" alt="Stream preview" class="aspect-video w-full object-cover" />
-	</div>
-
-	<div class="grid gap-8 md:grid-cols-2">
-		<div>
-			<h2 class="mb-3 text-xl font-semibold">Connecting via Moonlight</h2>
-			<ol class="list-inside list-decimal space-y-2 text-sm">
-				<li>Ensure Moonlight is installed on your device.</li>
-				<li>
-					Add a new PC with the server address: <code class="bg-surface-100-800 rounded px-2 py-0.5"
-						>{import.meta.env.VITE_SUNSHINE_SERVER ?? "localhost"}</code
-					>
-				</li>
-				<li>Select the server and choose this game from the library.</li>
-				<li>Enter the PIN shown below when prompted by Moonlight.</li>
-			</ol>
-		</div>
-
-		<div>
-			<h2 class="mb-3 text-xl font-semibold">Enter PIN</h2>
-			<form method="POST" use:enhance>
-				<div class="mb-3 flex gap-2">
-					<input
-						type="text"
-						name="pin"
-						placeholder="Enter PIN"
-						class="input flex-1"
-						required
-						pattern={"\\d{4,6}"}
-						title="Enter a 4-6 digit PIN"
-					/>
-					<button type="submit" class="btn cursor-pointer preset-filled">Submit</button>
-				</div>
-
+	{#if !session}
+		{#if data.game.state !== "Ready"}
+			<!-- Game is not Ready — can't start a session. -->
+			<div class="rounded-lg border border-surface-300 bg-surface-100-900 p-6 text-center opacity-70">
+				<p class="text-lg">This game is not ready to play yet.</p>
+				{#if data.game.state === "Downloading" && data.game.progressPercent !== null}
+					<div class="mx-auto mt-4 h-2 max-w-md overflow-hidden rounded-full bg-surface-300-700">
+						<div class="h-full rounded-full bg-primary-500" style="width: {data.game.progressPercent}%"></div>
+					</div>
+					<p class="mt-2 text-sm opacity-60">Downloading… {data.game.progressPercent}%</p>
+				{:else}
+					<p class="mt-2 text-sm opacity-60">State: {data.game.state}</p>
+				{/if}
+			</div>
+		{:else}
+			<!-- Ready but no active session — user must explicitly start one.
+			     Starting emulation is a POST (form action), never a load side effect,
+			     so SvelteKit's hover/touch preloading can't trigger it. -->
+			<div class="rounded-lg border border-surface-300 bg-surface-100-900 p-6 text-center">
+				<p class="mb-4 text-lg opacity-80">Ready to play.</p>
+				<form
+					method="POST"
+					action="?/start"
+					use:enhance={() => {
+						starting = true;
+						return async ({ update }) => {
+							await update();
+							starting = false;
+						};
+					}}
+				>
+					<button type="submit" class="btn preset-filled-primary-500 px-8 py-3 text-lg" disabled={starting}>
+						{starting ? "Starting…" : "Start Session"}
+					</button>
+				</form>
 				{#if form?.message}
-					<div class="rounded border border-error-400 bg-error-300-700 px-4 py-2 text-sm text-error-50">
+					<div
+						class="mx-auto mt-4 max-w-md rounded border border-error-400 bg-error-300-700 px-4 py-2 text-sm text-error-50"
+					>
 						{form.message}
 					</div>
 				{/if}
-			</form>
+				{#if pollError}
+					<p class="mt-4 text-sm text-error-500">{pollError}</p>
+				{/if}
+			</div>
+		{/if}
+	{:else}
+		{@const statusColor =
+			session.status === "Running"
+				? "text-success-500"
+				: session.status === "Starting"
+					? "text-warning-500"
+					: session.status === "Failed"
+						? "text-error-500"
+						: "opacity-60"}
+
+		<div class="mb-4 flex items-center gap-3">
+			<span class="text-sm opacity-60">Session</span>
+			<code class="bg-surface-100-800 rounded px-2 py-0.5 text-xs">{session.id.slice(0, 8)}</code>
+			<span class="text-sm font-medium {statusColor}">{session.status}</span>
+			{#if pollError}
+				<span class="text-sm text-error-500">{pollError}</span>
+			{/if}
+			{#if !session.emulationSupported}
+				<span class="text-sm text-warning-500">Emulation not supported on this station</span>
+			{/if}
 		</div>
-	</div>
+
+		<div class="mb-8 overflow-hidden rounded-lg border border-surface-300">
+			<!--
+				In-browser view-only video is NOT implemented on the backend yet.
+
+				Future approach for a view-only console before the user pairs via Moonlight:
+				QEMU has a built-in VNC server. The local backend could add a per-session
+				`-vnc 127.0.0.1:{port},websocket={wsPort}` to the QEMU command line (QEMU 6.0+
+				supports WebSocket natively — no websockify needed), allocate those ports from
+				the existing HostPortPool, and report them as an extra StreamOutput (e.g.
+				id: "vnc-view"). The UI would then embed noVNC (https://novnc.com) in view-only
+				mode, connecting to ws://station:{wsPort}. This gives a live view-only console
+				of the VM in the browser. Alternative: QEMU monitor `screendump` polled as
+				MJPEG — simpler but very low FPS. noVNC is the better option.
+			-->
+			<div class="flex aspect-video w-full flex-col items-center justify-center bg-surface-100-900">
+				<p class="text-lg opacity-60">In-browser view not available yet</p>
+				<p class="mt-1 text-sm opacity-40">Connect via Moonlight using the details below</p>
+			</div>
+		</div>
+
+		<div class="grid gap-8 md:grid-cols-2">
+			<div>
+				<h2 class="mb-3 text-xl font-semibold">Connecting via Moonlight</h2>
+				<ol class="list-inside list-decimal space-y-2 text-sm">
+					<li>Ensure Moonlight is installed on your device.</li>
+					<li>
+						Add a new PC with the server address:
+						<code class="bg-surface-100-800 rounded px-2 py-0.5">
+							{sunshineOutput?.connectionInfo.host ?? import.meta.env.VITE_SUNSHINE_SERVER ?? "localhost"}
+						</code>
+					</li>
+					<li>Select the server and choose this game from the library.</li>
+					<li>Enter the PIN shown below when prompted by Moonlight.</li>
+				</ol>
+
+				{#if session.outputs.length > 0}
+					<div class="mt-4 space-y-2 text-sm">
+						{#each session.outputs as output (output.id)}
+							<div class="rounded-lg border border-surface-300 bg-surface-100-900 px-4 py-2">
+								<span class="font-medium">{output.displayName}</span>
+								<code class="ml-2 opacity-60">
+									{output.connectionInfo.host}:{output.connectionInfo.port}
+								</code>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</div>
+
+			<div>
+				<h2 class="mb-3 text-xl font-semibold">Enter PIN</h2>
+				<form method="POST" action="?/pair" use:enhance>
+					<input type="hidden" name="sessionId" value={session.id} />
+					<div class="mb-3 flex gap-2">
+						<input
+							type="text"
+							name="pin"
+							placeholder="Enter PIN"
+							class="input flex-1"
+							required
+							pattern={"\\d{4,6}"}
+							title="Enter a 4-6 digit PIN"
+							disabled={session.status !== "Running"}
+						/>
+						<button type="submit" class="btn cursor-pointer preset-filled" disabled={session.status !== "Running"}>
+							Submit
+						</button>
+					</div>
+
+					{#if form?.message}
+						<div class="rounded border border-success-400 bg-success-300-700 px-4 py-2 text-sm text-success-50">
+							{form.message}
+						</div>
+					{/if}
+				</form>
+
+				{#if session.status === "Starting"}
+					<p class="mt-2 text-sm opacity-60">Waiting for the session to start…</p>
+				{/if}
+
+				<div class="mt-6">
+					<form method="POST" action="?/stop" use:enhance>
+						<input type="hidden" name="sessionId" value={session.id} />
+						<button type="submit" class="btn cursor-pointer preset-filled-error-700-300"> Stop Session </button>
+					</form>
+				</div>
+			</div>
+		</div>
+	{/if}
 </div>
 
-<!-- Save Game Modal -->
+<!-- Save Game Modal (placeholder — no save API on the backend yet) -->
 <Dialog open={showSaveModal} onOpenChange={(e) => (showSaveModal = e.open)}>
 	<Portal>
 		<Dialog.Backdrop class="fixed inset-0 z-50 bg-surface-50-950/50" />
@@ -143,7 +357,7 @@
 				</header>
 
 				<Dialog.Description class="text-sm opacity-70">
-					{game.name} — Choose a save slot or create a new one.
+					{data.game.name} — Choose a save slot or create a new one.
 				</Dialog.Description>
 
 				<div>
@@ -216,7 +430,7 @@
 				</Dialog.Description>
 
 				<footer class="flex justify-end gap-3">
-					<Dialog.CloseTrigger class="btn cursor-pointer preset-tonal">Cancel</Dialog.CloseTrigger>
+					<Dialog.CloseTrigger class="btn preset-tonal">Cancel</Dialog.CloseTrigger>
 					<button type="button" class="btn cursor-pointer preset-filled-error-700-300" onclick={confirmOverwrite}>
 						Overwrite
 					</button>

@@ -1,18 +1,22 @@
 <script lang="ts">
 	import { resolve } from "$app/paths";
-	import { LOGGED_IN_COOKIE_NAME } from "$lib/auth";
+	import { goto } from "$app/navigation";
 	import LogInIcon from "@lucide/svelte/icons/log-in";
 	import LogOutIcon from "@lucide/svelte/icons/log-out";
 
-	let { isLoggedIn }: { isLoggedIn: boolean } = $props();
+	let { isLoggedIn, authMode }: { isLoggedIn: boolean; authMode: "None" | "Jwt" } = $props();
 
-	function handleLogout() {
-		document.cookie = `${LOGGED_IN_COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-		window.location.href = resolve("/");
+	async function handleLogout() {
+		// Token cookies are httpOnly — must be cleared server-side.
+		await fetch("/ui-api/auth/logout", { method: "POST" });
+		// Hooks will redirect to /login on the next request (JWT mode, no token).
+		goto(resolve("/"));
 	}
 </script>
 
-{#if isLoggedIn}
+{#if authMode === "None"}
+	<!-- Loginless mode — no auth UI needed -->
+{:else if isLoggedIn}
 	<button type="button" class="btn cursor-pointer hover:preset-tonal" onclick={handleLogout}>
 		<LogOutIcon class="size-5" />
 		<span>Logout</span>

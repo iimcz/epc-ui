@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Moon from "@lucide/svelte/icons/moon";
-    import Sun from "@lucide/svelte/icons/sun";
+	import Sun from "@lucide/svelte/icons/sun";
 
 	let { theme = $bindable() }: { theme: string } = $props();
 </script>

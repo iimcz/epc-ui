@@ -1,2 +1,4 @@
 export const PUBLIC_ROUTES = ["/", "/login"];
-export const LOGGED_IN_COOKIE_NAME = "is_logged";
+
+// Token cookie names live in $lib/server/auth.ts (server-only, httpOnly cookies).
+// In None auth mode no cookies are used — the station's /api/auth/me tells the UI.

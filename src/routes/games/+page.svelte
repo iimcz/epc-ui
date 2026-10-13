@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { resolve } from "$app/paths";
 	import { Combobox, Portal, useListCollection } from "@skeletonlabs/skeleton-svelte";
-	import { games } from "$lib/games";
 	import type { Game } from "$lib/game";
+
+	let { data }: { data: { games: Game[] } } = $props();
 
 	type OrderOption = { label: string; value: string };
 
@@ -21,7 +22,7 @@
 		itemToValue: (o: OrderOption) => o.value
 	});
 
-	function getSortedGames(order: string, searchTerm: string): Game[] {
+	function getSortedGames(order: string, searchTerm: string, games: Game[]): Game[] {
 		const term = searchTerm.trim().toLowerCase();
 		const filtered = term ? games.filter((g) => g.name.toLowerCase().includes(term)) : [...games];
 
@@ -32,16 +33,25 @@
 				case "name-desc":
 					return b.name.localeCompare(a.name);
 				case "date-desc":
-					return b.createdAt.getTime() - a.createdAt.getTime();
+					return b.importedAt.getTime() - a.importedAt.getTime();
 				case "date-asc":
-					return a.createdAt.getTime() - b.createdAt.getTime();
+					return a.importedAt.getTime() - b.importedAt.getTime();
 				default:
 					return 0;
 			}
 		});
 	}
 
-	let sortedGames = $derived(getSortedGames(selected[0] ?? "name-asc", search));
+	let sortedGames = $derived(getSortedGames(selected[0] ?? "name-asc", search, data.games));
+
+	// Deterministic hue from the game id so each placeholder has a stable, distinct color.
+	function placeholderHue(id: string): number {
+		let hash = 0;
+		for (let i = 0; i < id.length; i++) {
+			hash = (hash * 31 + id.charCodeAt(i)) & 0xffffffff;
+		}
+		return Math.abs(hash) % 360;
+	}
 </script>
 
 <svelte:head>
@@ -91,20 +101,61 @@
 	{:else}
 		<div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
 			{#each sortedGames as game (game.id)}
-				<a
-					href={resolve(`/stream/${game.id}`)}
-					class="divide-y divide-surface-200-800 overflow-hidden card preset-filled-surface-100-900"
-				>
-					<header>
-						<img src={game.imageUrl} alt={game.name} class="aspect-video w-full object-cover" loading="lazy" />
-					</header>
-					<article class="space-y-2 p-4">
-						<h2 class="h6">{game.name}</h2>
-						<p class="text-xs opacity-60">
-							Added {game.createdAt.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}
-						</p>
-					</article>
-				</a>
+				{@const hue = placeholderHue(game.id)}
+				{@const ready = game.state === "Ready"}
+				{#if ready}
+					<!-- Preload off: the stream page starts a session on load — hover preloading must not trigger emulation. -->
+					<a
+						href={resolve(`/stream/${game.id}`)}
+						data-sveltekit-preload-data="off"
+						class="divide-y divide-surface-200-800 overflow-hidden card preset-filled-surface-100-900"
+					>
+						<header>
+							<!-- Placeholder: game package format is not finalized, no cover image available yet. -->
+							<div
+								class="flex aspect-video w-full items-center justify-center"
+								style="background: linear-gradient(135deg, hsl({hue}, 55%, 38%), hsl({(hue + 60) % 360}, 55%, 26%))"
+							>
+								<span class="text-4xl font-bold text-white/80">{game.name.charAt(0).toUpperCase()}</span>
+							</div>
+						</header>
+						<article class="space-y-2 p-4">
+							<h2 class="h6">{game.name}</h2>
+							<p class="text-xs opacity-60">
+								Added {game.importedAt.toLocaleDateString("en-US", {
+									year: "numeric",
+									month: "short",
+									day: "numeric"
+								})}
+							</p>
+						</article>
+					</a>
+				{:else}
+					<div class="divide-y divide-surface-200-800 overflow-hidden card preset-filled-surface-100-900 opacity-70">
+						<header>
+							<div
+								class="flex aspect-video w-full items-center justify-center"
+								style="background: linear-gradient(135deg, hsl({hue}, 20%, 30%), hsl({(hue + 60) % 360}, 20%, 20%))"
+							>
+								<span class="text-4xl font-bold text-white/40">{game.name.charAt(0).toUpperCase()}</span>
+							</div>
+						</header>
+						<article class="space-y-2 p-4">
+							<h2 class="h6">{game.name}</h2>
+							{#if game.state === "Downloading" && game.progressPercent !== null}
+								<div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-300-700">
+									<div
+										class="h-full rounded-full bg-primary-500 transition-all"
+										style="width: {game.progressPercent}%"
+									></div>
+								</div>
+								<p class="text-xs opacity-60">Downloading… {game.progressPercent}%</p>
+							{:else}
+								<p class="text-xs opacity-60">{game.state}</p>
+							{/if}
+						</article>
+					</div>
+				{/if}
 			{/each}
 		</div>
 	{/if}

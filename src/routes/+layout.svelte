@@ -11,8 +11,15 @@
 	import Gamepad2Icon from "@lucide/svelte/icons/gamepad-2";
 	import ThemeSwitcher from "$lib/components/ThemeSwitcher.svelte";
 	import LoginButton from "$lib/components/LoginButton.svelte";
+	import type { StationInfoDto } from "$lib/api-types";
 
-	let { children, data }: { children: import("svelte").Snippet; data: { isLoggedIn: boolean } } = $props();
+	let {
+		children,
+		data
+	}: {
+		children: import("svelte").Snippet;
+		data: { isLoggedIn: boolean; authMode: "None" | "Jwt"; stationInfo: StationInfoDto | null };
+	} = $props();
 	let theme = $state("");
 
 	$effect(() => {
@@ -58,7 +65,7 @@
 		</AppBar.Headline>
 		<AppBar.Trail>
 			<ThemeSwitcher bind:theme />
-			<LoginButton isLoggedIn={data.isLoggedIn} />
+			<LoginButton isLoggedIn={data.isLoggedIn} authMode={data.authMode} />
 		</AppBar.Trail>
 	</AppBar.Toolbar>
 </AppBar>
@@ -70,7 +77,15 @@
 </main>
 
 <footer class="border-t py-4">
-	<div class="container px-4 text-right text-sm opacity-60">
-		Emulation Station v{import.meta.env.VITE_VERSION ?? "unknown"}
+	<div class="container flex items-center justify-between px-4 text-sm opacity-60">
+		<span>
+			Emulation Station v{import.meta.env.VITE_VERSION ?? "unknown"}
+			{#if data.stationInfo}
+				· Device {data.stationInfo.deviceId.slice(0, 8)}
+			{/if}
+		</span>
+		{#if data.stationInfo}
+			<span>{data.stationInfo.packageCount} games · {data.stationInfo.kioskCount} kiosks</span>
+		{/if}
 	</div>
 </footer>

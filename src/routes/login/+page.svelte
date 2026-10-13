@@ -2,8 +2,8 @@
 	import { enhance } from "$app/forms";
 	import type { Actions } from "./$types";
 
-	let { form }: { form: Awaited<ReturnType<Actions["default"]>> } = $props();
-	let username = $state("");
+	let { form }: { form: Awaited<ReturnType<Actions["default"]>> | undefined } = $props();
+	let username = $state(form?.username ?? "");
 	let password = $state("");
 </script>
 
