@@ -4,6 +4,7 @@
 	import { resolve } from "$app/paths";
 	import { Dialog, Portal } from "@skeletonlabs/skeleton-svelte";
 	import XIcon from "@lucide/svelte/icons/x";
+	import VncViewer from "$lib/components/VncViewer.svelte";
 	import type { Game } from "$lib/game";
 	import type { StreamSession } from "$lib/stream";
 	import type { StreamStatusDto } from "$lib/api-types";
@@ -150,6 +151,7 @@
 
 	const sunshineOutput = $derived(session?.outputs.find((o) => o.requiresPinPairing));
 	const rdpOutput = $derived(session?.outputs.find((o) => o.id === "rdp"));
+	const vncOutput = $derived(session?.outputs.find((o) => o.id === "vnc-view"));
 </script>
 
 <svelte:head>
@@ -236,24 +238,20 @@
 			{/if}
 		</div>
 
+		<!-- View-only console: QEMU's VNC server over WebSocket, rendered by noVNC.
+		     The raw VNC TCP listener binds to a per-session loopback address (never
+		     exposed); only the WebSocket port is reachable from the browser. -->
 		<div class="mb-8 overflow-hidden rounded-lg border border-surface-300">
-			<!--
-				In-browser view-only video is NOT implemented on the backend yet.
-
-				Future approach for a view-only console before the user pairs via Moonlight:
-				QEMU has a built-in VNC server. The local backend could add a per-session
-				`-vnc 127.0.0.1:{port},websocket={wsPort}` to the QEMU command line (QEMU 6.0+
-				supports WebSocket natively — no websockify needed), allocate those ports from
-				the existing HostPortPool, and report them as an extra StreamOutput (e.g.
-				id: "vnc-view"). The UI would then embed noVNC (https://novnc.com) in view-only
-				mode, connecting to ws://station:{wsPort}. This gives a live view-only console
-				of the VM in the browser. Alternative: QEMU monitor `screendump` polled as
-				MJPEG — simpler but very low FPS. noVNC is the better option.
-			-->
-			<div class="flex aspect-video w-full flex-col items-center justify-center bg-surface-100-900">
-				<p class="text-lg opacity-60">In-browser view not available yet</p>
-				<p class="mt-1 text-sm opacity-40">Connect via Moonlight using the details below</p>
-			</div>
+			{#if vncOutput && session.status === "Running"}
+				<VncViewer host={vncOutput.connectionInfo.host} port={vncOutput.connectionInfo.port} />
+			{:else}
+				<div class="flex aspect-video w-full flex-col items-center justify-center bg-surface-100-900">
+					<p class="text-lg opacity-60">
+						{session.status === "Starting" ? "Session starting…" : "Console view unavailable"}
+					</p>
+					<p class="mt-1 text-sm opacity-40">Connect via Moonlight using the details below</p>
+				</div>
+			{/if}
 		</div>
 
 		<div class="grid gap-8 md:grid-cols-2">
