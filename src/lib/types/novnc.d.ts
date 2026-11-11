@@ -6,10 +6,8 @@ declare module "@novnc/novnc" {
 		viewOnly?: boolean;
 		/** Allow multiple simultaneous clients (otherwise the first client locks the session). */
 		shared?: boolean;
-		/** Auto-reconnect on disconnect. */
-		reconnect?: boolean;
-		/** Delay between reconnect attempts (ms). */
-		reconnectDelay?: number;
+		// Note: noVNC 1.7 removed the `reconnect`/`reconnectDelay` options — reconnect
+		// must be handled by the caller (see VncViewer.svelte).
 		/** WebSocket subprotocols to negotiate. */
 		wsProtocols?: string[];
 		/** Credentials for VNC auth (unused — QEMU VNC has no password). */
@@ -28,6 +26,8 @@ declare module "@novnc/novnc" {
 		constructor(target: HTMLElement, urlOrChannel: string | WebSocket, options?: RFBOptions);
 		disconnect(): void;
 		readonly viewOnly: boolean;
+		/** Scale the remote desktop to fit the container (aspect ratio preserved). */
+		scaleViewport: boolean;
 		addEventListener(type: "connect", listener: () => void): void;
 		addEventListener(type: "disconnect", listener: (e: RFBDisconnectEvent) => void): void;
 		addEventListener(type: "securityfailure", listener: (e: RFBSecurityFailureEvent) => void): void;
