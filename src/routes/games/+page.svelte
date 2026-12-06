@@ -104,7 +104,6 @@
 				{@const hue = placeholderHue(game.id)}
 				{@const ready = game.state === "Ready"}
 				{#if ready}
-					<!-- Preload off: the stream page starts a session on load — hover preloading must not trigger emulation. -->
 					<a
 						href={resolve(`/stream/${game.id}`)}
 						data-sveltekit-preload-data="off"

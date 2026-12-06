@@ -12,9 +12,7 @@ export const load: PageServerLoad = async ({ params, fetch, cookies }) => {
 	const game = toGame(dto);
 
 	// Read-only: find an existing active session (e.g. after a page refresh).
-	// Never start a session in load — starting emulation is a side effect that must
-	// be user-initiated via the start action below. This keeps load safe for
-	// SvelteKit's hover/touch route preloading.
+	// The page invokes the start action after navigation. Hover/touch preloads stay read-only.
 	let session = null;
 	if (game.state === "Ready") {
 		const sessions = await listStreams({ fetch, cookies }, params.id);

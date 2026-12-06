@@ -1,10 +1,9 @@
 <script lang="ts">
 	import { enhance } from "$app/forms";
-	import { beforeNavigate, goto } from "$app/navigation";
+	import { onMount, tick, untrack } from "svelte";
+	import type { SubmitFunction } from "@sveltejs/kit";
+	import { afterNavigate, beforeNavigate } from "$app/navigation";
 	import { resolve } from "$app/paths";
-	import { Dialog, Portal } from "@skeletonlabs/skeleton-svelte";
-	import XIcon from "@lucide/svelte/icons/x";
-	import VncViewer from "$lib/components/VncViewer.svelte";
 	import type { Game } from "$lib/game";
 	import type { StreamSession } from "$lib/stream";
 	import type { StreamStatusDto } from "$lib/api-types";
@@ -16,35 +15,81 @@
 		data: { game: Game; session: StreamSession | null };
 		form:
 			| {
-					startedSession?: StreamSession;
 					message?: string;
 					stopped?: boolean;
 			  }
 			| undefined;
 	} = $props();
 
-	// Live session state, updated by the polling loop.
-	let session = $state<StreamSession | null>(data.session);
+	let session = $state<StreamSession | null>(untrack(() => data.session));
+	let pollSessionId = $derived(session?.id);
 	let pollError = $state<string | null>(null);
+	let stopped = $state(false);
+	let startForm: HTMLFormElement | undefined = $state();
+	let startError = $state<string | null>(null);
+	let openedGameId: string | undefined;
+	let startAttempt: symbol | undefined;
 
-	// Stable session ID for the polling effect. Separate from `session` (which is
-	// reassigned on every poll) so the effect doesn't re-run and reset the interval.
-	// Updated when a session starts (form action) or ends (404 / stop action).
-	let pollSessionId = $state<string | null>(data.session?.id ?? null);
+	let VncViewer = $state<typeof import("$lib/components/VncViewer.svelte").default>();
+	let viewerLoadFailed = $state(false);
 
-	// True while the ?/start form action is in flight (prevents double-clicks).
-	let starting = $state(false);
-
-	// Apply action results to the session state.
-	$effect(() => {
-		if (form?.startedSession) {
-			session = form.startedSession;
-			pollSessionId = form.startedSession.id;
-			pollError = null;
+	onMount(async () => {
+		// noVNC uses browser globals when imported.
+		try {
+			VncViewer = (await import("$lib/components/VncViewer.svelte")).default;
+		} catch {
+			viewerLoadFailed = true;
 		}
+	});
+
+	afterNavigate(async () => {
+		const { id, state } = data.game;
+		if (openedGameId === id) return;
+		openedGameId = id;
+		session = data.session;
+		pollError = null;
+		startError = null;
+		stopped = !!form?.stopped;
+
+		if (state !== "Ready" || session || stopped) return;
+		await tick();
+		if (openedGameId === id) startForm?.requestSubmit();
+	});
+
+	const launch: SubmitFunction<{ startedSession: StreamSession }, { message: string }> = ({ cancel }) => {
+		if (startAttempt) {
+			cancel();
+			return;
+		}
+
+		const attempt = Symbol();
+		startAttempt = attempt;
+		startError = null;
+		pollError = null;
+		stopped = false;
+
+		return async ({ result, update }) => {
+			const started = result.type === "success" ? result.data?.startedSession : undefined;
+			if (startAttempt !== attempt) {
+				if (started) await stopSessionBestEffort(started.id);
+				return;
+			}
+
+			startAttempt = undefined;
+			if (started) {
+				session = started;
+				await update({ invalidateAll: false, reset: false });
+			} else {
+				startError = (result.type === "failure" && result.data?.message) || "Failed to start session.";
+			}
+		};
+	};
+
+	$effect(() => {
 		if (form?.stopped) {
 			session = null;
-			pollSessionId = null;
+			pollError = null;
+			stopped = true;
 		}
 	});
 
@@ -57,100 +102,57 @@
 		const sessionId = pollSessionId;
 		if (!sessionId) return;
 
-		let sessionEnded = false;
-
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout>;
 		const poll = async () => {
-			if (sessionEnded) return;
 			try {
 				const response = await fetch(`/ui-api/stream/${sessionId}?action=ping`, { method: "POST" });
+				if (cancelled) return;
 				if (response.status === 404) {
-					// Session ended (stopped, failed, or idle-expired) — stop polling
-					// and show the Start button again.
-					sessionEnded = true;
 					pollError = "Session ended.";
 					session = null;
-					pollSessionId = null;
 					return;
 				}
 				if (!response.ok) throw new Error(`HTTP ${response.status}`);
 				const dto = (await response.json()) as StreamStatusDto;
+				if (cancelled || session?.id !== sessionId) return;
 				session = {
-					...session!,
+					...session,
 					status: dto.status as StreamSession["status"],
 					outputs: dto.outputs,
 					emulationSupported: dto.emulationSupported
 				};
 				pollError = null;
 			} catch {
-				pollError = "Lost connection to the station.";
+				if (!cancelled) pollError = "Lost connection to the station.";
+			} finally {
+				if (!cancelled && session?.id === sessionId) timer = setTimeout(poll, POLL_INTERVAL_MS);
 			}
 		};
 
-		const interval = setInterval(poll, POLL_INTERVAL_MS);
-		return () => clearInterval(interval);
+		timer = setTimeout(poll, POLL_INTERVAL_MS);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
 	});
 
-	// ── Stop session on navigate-away (best effort) ───────────────────────────
-	let stopSent = false;
-	async function stopSessionBestEffort() {
-		if (stopSent || !session) return;
-		stopSent = true;
+	async function stopSessionBestEffort(sessionId: string) {
 		try {
-			await fetch(`/ui-api/stream/${session.id}?action=stop`, { method: "POST", keepalive: true });
+			await fetch(`/ui-api/stream/${sessionId}?action=stop`, { method: "POST", keepalive: true });
 		} catch {
-			// Page is unloading — the station's idle timeout will clean up.
+			// The station's idle timeout also cleans up abandoned sessions.
 		}
 	}
 
 	beforeNavigate(({ to }) => {
-		// Don't stop when staying on the same stream page (e.g. non-JS form submission
-		// to ?/pair or ?/stop — the action itself handles the session).
-		if (to?.url.pathname === `/stream/${data.game.id}`) return;
-		stopSessionBestEffort();
+		if (to?.url.pathname === resolve("/stream/[id]", { id: data.game.id })) return;
+		openedGameId = undefined;
+		startAttempt = undefined;
+		if (session) void stopSessionBestEffort(session.id);
 	});
 
-	// ── Save file list (placeholder data — no save API on the backend yet) ────
-	const saveFiles = [
-		{ id: 1, name: "Save 1", date: "2026-08-10 14:32" },
-		{ id: 2, name: "Save 2", date: "2026-08-09 20:15" }
-	];
-
-	// Save modal state
-	let showSaveModal = $state(false);
-	let newSaveName = $state("");
-
-	// Overwrite confirmation modal state
-	let showOverwriteModal = $state(false);
-	let pendingSaveId = $state<number | null>(null);
-
-	function handleNavigateAway() {
-		showSaveModal = true;
-	}
-
-	async function handleNewSave() {
-		// TODO: Create new save file (no save API on the backend yet)
-		await stopSessionBestEffort();
-		goto(resolve("/games"));
-	}
-
-	function handleOverwrite(id: number) {
-		pendingSaveId = id;
-		showOverwriteModal = true;
-	}
-
-	async function confirmOverwrite() {
-		// TODO: Overwrite save file (no save API on the backend yet)
-		await stopSessionBestEffort();
-		goto(resolve("/games"));
-	}
-
-	async function handleQuit() {
-		await stopSessionBestEffort();
-		goto(resolve("/games"));
-	}
-
 	const sunshineOutput = $derived(session?.outputs.find((o) => o.requiresPinPairing));
-	const rdpOutput = $derived(session?.outputs.find((o) => o.id === "rdp"));
 	const vncOutput = $derived(session?.outputs.find((o) => o.id === "vnc-view"));
 </script>
 
@@ -159,13 +161,9 @@
 </svelte:head>
 
 <div class="container mx-auto max-w-4xl px-4 py-6">
-	<button
-		type="button"
-		class="mb-6 inline-block cursor-pointer text-sm opacity-60 hover:opacity-100"
-		onclick={handleNavigateAway}
-	>
+	<a href={resolve("/games")} class="mb-6 inline-block text-sm opacity-60 hover:opacity-100">
 		← Back to Game Library
-	</button>
+	</a>
 
 	<h1 class="mb-2 text-3xl font-bold">{data.game.name}</h1>
 
@@ -184,37 +182,23 @@
 				{/if}
 			</div>
 		{:else}
-			<!-- Ready but no active session — user must explicitly start one.
-			     Starting emulation is a POST (form action), never a load side effect,
-			     so SvelteKit's hover/touch preloading can't trigger it. -->
-			<div class="rounded-lg border border-surface-300 bg-surface-100-900 p-6 text-center">
-				<p class="mb-4 text-lg opacity-80">Ready to play.</p>
-				<form
-					method="POST"
-					action="?/start"
-					use:enhance={() => {
-						starting = true;
-						return async ({ update }) => {
-							await update();
-							starting = false;
-						};
-					}}
-				>
-					<button type="submit" class="btn preset-filled-primary-500 px-8 py-3 text-lg" disabled={starting}>
-						{starting ? "Starting…" : "Start Session"}
-					</button>
-				</form>
-				{#if form?.message}
-					<div
-						class="mx-auto mt-4 max-w-md rounded border border-error-400 bg-error-300-700 px-4 py-2 text-sm text-error-50"
-					>
-						{form.message}
-					</div>
+			<form
+				method="POST"
+				action="?/start"
+				bind:this={startForm}
+				use:enhance={launch}
+				class="rounded-lg border border-surface-300 bg-surface-100-900 p-6 text-center"
+			>
+				{#if startError || pollError || stopped}
+					<p class="mb-4 text-lg" role="status">{startError ?? pollError ?? "Session stopped."}</p>
+					<button type="submit" class="btn preset-filled-primary-500">Try Again</button>
+				{:else}
+					<p class="text-lg opacity-80" role="status">Session starting…</p>
+					<noscript>
+						<button type="submit" class="btn preset-filled-primary-500">Start Session</button>
+					</noscript>
 				{/if}
-				{#if pollError}
-					<p class="mt-4 text-sm text-error-500">{pollError}</p>
-				{/if}
-			</div>
+			</form>
 		{/if}
 	{:else}
 		{@const statusColor =
@@ -242,12 +226,16 @@
 		     The raw VNC TCP listener binds to a per-session loopback address (never
 		     exposed); only the WebSocket port is reachable from the browser. -->
 		<div class="mb-8 overflow-hidden rounded-lg border border-surface-300">
-			{#if vncOutput && session.status === "Running"}
+			{#if VncViewer && vncOutput && session.status === "Running"}
 				<VncViewer host={vncOutput.connectionInfo.host} port={vncOutput.connectionInfo.port} />
 			{:else}
 				<div class="flex aspect-video w-full flex-col items-center justify-center bg-surface-100-900">
 					<p class="text-lg opacity-60">
-						{session.status === "Starting" ? "Session starting…" : "Console view unavailable"}
+						{session.status === "Starting"
+							? "Session starting…"
+							: vncOutput && session.status === "Running" && !viewerLoadFailed
+								? "Connecting to console…"
+								: "Console view unavailable"}
 					</p>
 					<p class="mt-1 text-sm opacity-40">Connect via Moonlight using the details below</p>
 				</div>
@@ -324,116 +312,3 @@
 		</div>
 	{/if}
 </div>
-
-<!-- Save Game Modal (placeholder — no save API on the backend yet) -->
-<Dialog open={showSaveModal} onOpenChange={(e) => (showSaveModal = e.open)}>
-	<Portal>
-		<Dialog.Backdrop class="fixed inset-0 z-50 bg-surface-50-950/50" />
-		<Dialog.Positioner class="fixed inset-0 z-50 flex items-center justify-center p-4">
-			<Dialog.Content class="w-full max-w-xl space-y-4 card bg-surface-100-900 p-6 shadow-xl">
-				<header class="flex items-center justify-between">
-					<Dialog.Title class="flex items-center gap-2 text-xl font-bold">
-						<svg
-							xmlns="http://www.w3.org/2000/svg"
-							class="size-6"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-						>
-							<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-							<polyline points="17 21 17 13 7 13 7 21" />
-							<polyline points="7 3 7 8 15 8" />
-						</svg>
-						Save Progress
-					</Dialog.Title>
-					<Dialog.CloseTrigger class="btn-icon cursor-pointer hover:preset-tonal">
-						<XIcon class="size-4" />
-					</Dialog.CloseTrigger>
-				</header>
-
-				<Dialog.Description class="text-sm opacity-70">
-					{data.game.name} — Choose a save slot or create a new one.
-				</Dialog.Description>
-
-				<div>
-					<h3 class="mb-2 text-sm font-semibold tracking-wide uppercase opacity-60">Save Files</h3>
-					{#if saveFiles.length > 0}
-						<div class="mb-4 space-y-2">
-							{#each saveFiles as save (save.id)}
-								<button
-									type="button"
-									class="flex w-full cursor-pointer items-center justify-between rounded-lg border border-surface-300 bg-surface-100-900 px-4 py-3 text-left hover:preset-tonal"
-									onclick={() => handleOverwrite(save.id)}
-								>
-									<div>
-										<div class="font-medium">{save.name}</div>
-										<div class="text-xs opacity-60">{save.date}</div>
-									</div>
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										class="size-4 opacity-40"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									>
-										<polyline points="9 18 15 12 9 6" />
-									</svg>
-								</button>
-							{/each}
-						</div>
-					{:else}
-						<p class="mb-4 text-sm opacity-60">No save files yet.</p>
-					{/if}
-
-					<div class="flex gap-2">
-						<input type="text" placeholder="New save name" class="input flex-1" bind:value={newSaveName} />
-						<button type="button" class="btn cursor-pointer preset-filled" onclick={handleNewSave}> Save </button>
-					</div>
-				</div>
-
-				<footer class="flex justify-end gap-3">
-					<Dialog.CloseTrigger class="btn preset-tonal">Cancel</Dialog.CloseTrigger>
-					<button type="button" class="btn cursor-pointer preset-filled-error-700-300" onclick={handleQuit}>
-						Quit Without Saving
-					</button>
-				</footer>
-			</Dialog.Content>
-		</Dialog.Positioner>
-	</Portal>
-</Dialog>
-
-<!-- Overwrite Confirmation Modal -->
-<Dialog open={showOverwriteModal} onOpenChange={(e) => (showOverwriteModal = e.open)}>
-	<Portal>
-		<Dialog.Backdrop class="fixed inset-0 z-50 bg-surface-50-950/50" />
-		<Dialog.Positioner class="fixed inset-0 z-50 flex items-center justify-center p-4">
-			<Dialog.Content class="w-full max-w-md space-y-4 card bg-surface-100-900 p-6 shadow-xl">
-				<header class="flex items-center justify-between">
-					<Dialog.Title class="text-xl font-bold">Overwrite Save?</Dialog.Title>
-					<Dialog.CloseTrigger class="btn-icon cursor-pointer hover:preset-tonal">
-						<XIcon class="size-4" />
-					</Dialog.CloseTrigger>
-				</header>
-
-				<Dialog.Description class="text-sm opacity-70">
-					{#if pendingSaveId}
-						The existing save file will be replaced. This action cannot be undone.
-					{/if}
-				</Dialog.Description>
-
-				<footer class="flex justify-end gap-3">
-					<Dialog.CloseTrigger class="btn preset-tonal">Cancel</Dialog.CloseTrigger>
-					<button type="button" class="btn cursor-pointer preset-filled-error-700-300" onclick={confirmOverwrite}>
-						Overwrite
-					</button>
-				</footer>
-			</Dialog.Content>
-		</Dialog.Positioner>
-	</Portal>
-</Dialog>
