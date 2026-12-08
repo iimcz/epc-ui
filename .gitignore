@@ -8,6 +8,9 @@ node_modules
 /.svelte-kit
 /build
 
+# Locally built FreeRDP WASM client (npm run build:freerdp-wasm) — never commit
+/static/rdp-wasm
+
 # OS
 .DS_Store
 Thumbs.db
