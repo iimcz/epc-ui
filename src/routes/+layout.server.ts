@@ -2,8 +2,10 @@ import type { LayoutServerLoad } from "./$types";
 import { hasTokens } from "$lib/server/auth";
 import { getStationInfo } from "$lib/server/station-api";
 import type { StationInfoDto } from "$lib/api-types";
+import { loadLocale } from "$lib/i18n";
 
-export const load: LayoutServerLoad = async ({ fetch, cookies, locals }) => {
+export const load: LayoutServerLoad = async (event) => {
+	const { fetch, cookies, locals } = event;
 	const authMode = locals.authMode;
 	const isLoggedIn = authMode === "None" || hasTokens(cookies);
 
@@ -16,6 +18,7 @@ export const load: LayoutServerLoad = async ({ fetch, cookies, locals }) => {
 	}
 
 	return {
+		...(await loadLocale(event)),
 		authMode,
 		isLoggedIn,
 		stationInfo

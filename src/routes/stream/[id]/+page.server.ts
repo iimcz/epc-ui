@@ -1,5 +1,6 @@
-import { error, fail, isHttpError } from "@sveltejs/kit";
+import { fail, isHttpError } from "@sveltejs/kit";
 import type { Actions, PageServerLoad } from "./$types";
+import { localizedError } from "$lib/server/messages";
 import { getGame, listStreams, startStream, stopStream, sendStreamCommand } from "$lib/server/station-api";
 import { toGame } from "$lib/game";
 import { toStreamSession } from "$lib/stream";
@@ -7,7 +8,7 @@ import { toStreamSession } from "$lib/stream";
 export const load: PageServerLoad = async ({ params, fetch, cookies }) => {
 	const dto = await getGame({ fetch, cookies }, params.id);
 	if (!dto) {
-		throw error(404, "Game not found");
+		throw await localizedError(404, "stream.gameNotFound");
 	}
 	const game = toGame(dto);
 
@@ -30,20 +31,18 @@ export const actions: Actions = {
 		try {
 			const dto = await getGame({ fetch, cookies }, params.id);
 			if (!dto) {
-				return fail(404, { message: "Game not found." });
+				return fail(404, { messageKey: "stream.gameNotFound" });
 			}
 			const game = toGame(dto);
 			if (game.state !== "Ready") {
-				return fail(409, { message: `Game is not ready (state: ${game.state}).` });
+				return fail(409, { messageKey: "stream.gameNotReady", gameState: game.state });
 			}
 
 			const started = await startStream({ fetch, cookies }, params.id);
 			return { startedSession: toStreamSession(started) };
 		} catch (e) {
-			// The API client throws HttpError for non-OK responses (501 = emulation
-			// not supported, 409 = package not ready, 503 = station unreachable).
 			if (isHttpError(e)) {
-				return fail(e.status, { message: e.body.message });
+				return fail(e.status, { messageKey: e.body.messageKey ?? "stream.startFailed" });
 			}
 			throw e;
 		}
@@ -55,30 +54,29 @@ export const actions: Actions = {
 		const pin = data.get("pin")?.toString();
 
 		if (!sessionId || !pin) {
-			return fail(400, { message: "Session and PIN are required." });
+			return fail(400, { messageKey: "stream.pinRequired" });
 		}
 
 		// Forward the pairing PIN to Sunshine inside the session VM.
 		const response = await sendStreamCommand({ fetch, cookies }, sessionId, { type: "pair", pin });
 		if (response === null) {
-			return fail(404, { message: "Session not found — it may have ended." });
+			return fail(404, { messageKey: "stream.sessionNotFound" });
 		}
 
-		// The backend returns the session's response verbatim. A synthesized error
-		// from the backend has the shape { error: { code, message } }.
-		if (typeof response === "object" && response !== null && "error" in response) {
-			const err = (response as { error: { message?: string } }).error;
-			return fail(502, { message: err.message ?? "Pairing failed." });
+		if (typeof response === "object" && "error" in response) {
+			const err = response.error;
+			const unsupported = typeof err === "object" && err !== null && "code" in err && err.code === "unknown_command";
+			return fail(502, { messageKey: unsupported ? "stream.pairUnsupported" : "stream.pairFailed" });
 		}
 
-		return { message: "PIN submitted." };
+		return { messageKey: "stream.pinSubmitted" };
 	},
 
 	stop: async ({ request, fetch, cookies }) => {
 		const data = await request.formData();
 		const sessionId = data.get("sessionId")?.toString();
 		if (!sessionId) {
-			return fail(400, { message: "Session ID is required." });
+			return fail(400, { messageKey: "stream.sessionRequired" });
 		}
 		await stopStream({ fetch, cookies }, sessionId);
 		return { stopped: true };

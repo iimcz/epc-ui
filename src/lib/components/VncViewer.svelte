@@ -3,7 +3,9 @@
 	import RFB from "@novnc/novnc";
 	import Maximize from "@lucide/svelte/icons/maximize";
 	import Minimize from "@lucide/svelte/icons/minimize";
+	import { getI18n } from "$lib/i18n";
 
+	const i18n = getI18n();
 	let { host, port }: { host: string; port: string } = $props();
 
 	// noVNC's RFB constructor takes a target container and creates its own <canvas>
@@ -12,7 +14,7 @@
 	let container: HTMLDivElement;
 	let rfb: RFB | null = null;
 	let connected = $state(false);
-	let error = $state<string | null>(null);
+	let connectionError = $state<{ type: "disconnect" } | { type: "security"; reason?: string } | null>(null);
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let attempts = $state(0);
 	let isFullscreen = $state(false);
@@ -40,18 +42,18 @@
 
 		rfb.addEventListener("connect", () => {
 			connected = true;
-			error = null;
+			connectionError = null;
 		});
 
 		rfb.addEventListener("disconnect", (e) => {
 			connected = false;
 			if (e.detail.clean) return; // we tore it down ourselves — don't retry
-			error = "Connection lost.";
+			connectionError = { type: "disconnect" };
 			scheduleReconnect();
 		});
 
 		rfb.addEventListener("securityfailure", (e) => {
-			error = `Security failure: ${e.detail.reason ?? "unknown"}`;
+			connectionError = { type: "security", reason: e.detail.reason };
 		});
 	}
 
@@ -101,7 +103,7 @@
 	<button
 		type="button"
 		class="absolute top-2 right-2 z-10 btn-icon cursor-pointer preset-tonal-surface opacity-70 hover:opacity-100"
-		title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+		title={i18n.t(isFullscreen ? "console.exitFullscreen" : "console.fullscreen")}
 		onclick={toggleFullscreen}
 	>
 		{#if isFullscreen}
@@ -112,11 +114,15 @@
 	</button>
 	{#if !connected}
 		<div class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface-100-900 text-center">
-			{#if error}
-				<p class="text-sm text-error-500">{error}</p>
-				<p class="text-xs opacity-40">Reconnecting automatically (attempt {attempts})…</p>
+			{#if connectionError}
+				<p class="text-sm text-error-500">
+					{connectionError.type === "disconnect"
+						? i18n.t("console.connectionLost")
+						: i18n.t("console.securityFailure", { reason: connectionError.reason ?? i18n.t("console.unknownReason") })}
+				</p>
+				<p class="text-xs opacity-40">{i18n.t("console.reconnecting", { count: attempts })}</p>
 			{:else}
-				<p class="text-sm opacity-60">Connecting to console…</p>
+				<p class="text-sm opacity-60">{i18n.t("console.connecting")}</p>
 			{/if}
 		</div>
 	{/if}

@@ -11,15 +11,11 @@
 	import Gamepad2Icon from "@lucide/svelte/icons/gamepad-2";
 	import ThemeSwitcher from "$lib/components/ThemeSwitcher.svelte";
 	import LoginButton from "$lib/components/LoginButton.svelte";
-	import type { StationInfoDto } from "$lib/api-types";
+	import { localeCookie, useI18n } from "$lib/i18n";
+	import type { LayoutProps } from "./$types";
 
-	let {
-		children,
-		data
-	}: {
-		children: import("svelte").Snippet;
-		data: { isLoggedIn: boolean; authMode: "None" | "Jwt"; stationInfo: StationInfoDto | null };
-	} = $props();
+	let { children, data }: LayoutProps = $props();
+	const i18n = useI18n(() => data);
 	let theme = $state("");
 
 	$effect(() => {
@@ -29,9 +25,15 @@
 	});
 
 	const navLinks = [
-		{ label: "Home", href: resolve("/"), icon: HouseIcon },
-		{ label: "Games", href: resolve("/games"), icon: Gamepad2Icon }
+		{ label: "nav.home", href: resolve("/"), icon: HouseIcon },
+		{ label: "nav.games", href: resolve("/games"), icon: Gamepad2Icon }
 	];
+
+	async function changeLocale(locale: string) {
+		if (locale !== "en" && locale !== "cs") return;
+		document.cookie = `${localeCookie}=${locale}; Path=/; Max-Age=31536000; SameSite=Lax`;
+		await i18n.setLocale(locale);
+	}
 
 	beforeNavigate(async ({ to }) => {
 		// SSR navigation
@@ -48,22 +50,31 @@
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
 
 <AppBar>
-	<AppBar.Toolbar class="container mx-auto grid-cols-[auto_1fr_auto]">
+	<AppBar.Toolbar class="container mx-auto grid-cols-[1fr_auto] sm:grid-cols-[auto_1fr_auto]">
 		<AppBar.Lead>
-			<a href={resolve("/")} class="text-xl font-bold">Emulation Station</a>
+			<a href={resolve("/")} class="text-lg font-bold sm:text-xl">{i18n.t("app.name")}</a>
 		</AppBar.Lead>
-		<AppBar.Headline class="ml-4">
+		<AppBar.Headline class="col-span-2 row-start-2 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:ml-4">
 			<div class="flex gap-2">
 				{#each navLinks as link (link)}
 					{@const Icon = link.icon}
 					<a href={link.href} class="btn hover:preset-tonal">
 						<Icon class="size-5" />
-						<span>{link.label}</span>
+						<span>{i18n.t(link.label)}</span>
 					</a>
 				{/each}
 			</div>
 		</AppBar.Headline>
-		<AppBar.Trail>
+		<AppBar.Trail class="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-1 sm:col-start-3">
+			<select
+				class="select w-auto min-w-28 shrink-0"
+				aria-label={i18n.t("nav.language")}
+				value={i18n.locale}
+				onchange={(event) => changeLocale(event.currentTarget.value)}
+			>
+				<option value="en" lang="en">{i18n.t("nav.languageEnglish")}</option>
+				<option value="cs" lang="cs">{i18n.t("nav.languageCzech")}</option>
+			</select>
 			<ThemeSwitcher bind:theme />
 			<LoginButton isLoggedIn={data.isLoggedIn} authMode={data.authMode} />
 		</AppBar.Trail>
@@ -79,13 +90,18 @@
 <footer class="border-t py-4">
 	<div class="container flex items-center justify-between px-4 text-sm opacity-60">
 		<span>
-			Emulation Station v{import.meta.env.VITE_VERSION ?? "unknown"}
+			{i18n.t("footer.version", {
+				app: i18n.t("app.name"),
+				version: import.meta.env.VITE_VERSION ?? i18n.t("footer.unknownVersion")
+			})}
 			{#if data.stationInfo}
-				· Device {data.stationInfo.deviceId.slice(0, 8)}
+				· {i18n.t("footer.device", { id: data.stationInfo.deviceId.slice(0, 8) })}
 			{/if}
 		</span>
 		{#if data.stationInfo}
-			<span>{data.stationInfo.packageCount} games · {data.stationInfo.kioskCount} kiosks</span>
+			<span
+				>{i18n.t("footer.counts", { games: data.stationInfo.packageCount, kiosks: data.stationInfo.kioskCount })}</span
+			>
 		{/if}
 	</div>
 </footer>

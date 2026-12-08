@@ -2,6 +2,9 @@
 	import { onMount } from "svelte";
 	import Maximize from "@lucide/svelte/icons/maximize";
 	import Minimize from "@lucide/svelte/icons/minimize";
+	import { getI18n } from "$lib/i18n";
+
+	const i18n = getI18n();
 
 	// Reconnect is delegated to the parent via `onreconnect`: it remounts this
 	// component ({#key} in the stream page), which is the path that reliably
@@ -63,7 +66,7 @@
 	let canvas: HTMLCanvasElement;
 	let connected = $state(false);
 	let hasConnected = false;
-	let error = $state<string | null>(null);
+	let disconnectReason = $state<string | null>(null);
 	let attempts = $state(0);
 	let isFullscreen = $state(false);
 	let destroyed = false;
@@ -192,7 +195,7 @@
 				}
 				connected = true;
 				hasConnected = true;
-				error = null;
+				disconnectReason = null;
 				fitCanvas();
 			});
 			module.websocket?.on?.("close", () => handleEnd("WebSocket closed"));
@@ -220,7 +223,7 @@
 		}
 		connected = false;
 		// Don't alarm the user while the bridge simply isn't up yet on the first tries.
-		if (hasConnected) error = `Connection lost (${reason}).`;
+		if (hasConnected) disconnectReason = reason;
 		scheduleReconnect(reason);
 	}
 
@@ -366,7 +369,7 @@
 	<button
 		type="button"
 		class="absolute top-2 right-2 z-10 btn-icon cursor-pointer preset-tonal-surface opacity-70 hover:opacity-100"
-		title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+		title={i18n.t(isFullscreen ? "console.exitFullscreen" : "console.fullscreen")}
 		onclick={toggleFullscreen}
 	>
 		{#if isFullscreen}
@@ -377,11 +380,13 @@
 	</button>
 	{#if !connected}
 		<div class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface-100-900 text-center">
-			{#if error}
-				<p class="text-sm text-error-500">{error}</p>
-				<p class="text-xs opacity-40">Reconnecting automatically (attempt {attempts})…</p>
+			{#if disconnectReason !== null}
+				<p class="text-sm text-error-500">
+					{i18n.t("console.connectionLostReason", { reason: disconnectReason })}
+				</p>
+				<p class="text-xs opacity-40">{i18n.t("console.reconnecting", { count: attempts })}</p>
 			{:else}
-				<p class="text-sm opacity-60">Connecting to console…</p>
+				<p class="text-sm opacity-60">{i18n.t("console.connecting")}</p>
 			{/if}
 		</div>
 	{/if}

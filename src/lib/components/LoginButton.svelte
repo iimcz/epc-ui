@@ -3,7 +3,9 @@
 	import { goto } from "$app/navigation";
 	import LogInIcon from "@lucide/svelte/icons/log-in";
 	import LogOutIcon from "@lucide/svelte/icons/log-out";
+	import { getI18n } from "$lib/i18n";
 
+	const i18n = getI18n();
 	let { isLoggedIn, authMode }: { isLoggedIn: boolean; authMode: "None" | "Jwt" } = $props();
 
 	async function handleLogout() {
@@ -19,11 +21,11 @@
 {:else if isLoggedIn}
 	<button type="button" class="btn cursor-pointer hover:preset-tonal" onclick={handleLogout}>
 		<LogOutIcon class="size-5" />
-		<span>Logout</span>
+		<span class="sr-only lg:not-sr-only">{i18n.t("nav.logout")}</span>
 	</button>
 {:else}
 	<a href={resolve("/login")} class="btn hover:preset-tonal">
 		<LogInIcon class="size-5" />
-		<span>Login</span>
+		<span class="sr-only lg:not-sr-only">{i18n.t("nav.login")}</span>
 	</a>
 {/if}

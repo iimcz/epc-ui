@@ -5,29 +5,36 @@
 	import { afterNavigate, beforeNavigate } from "$app/navigation";
 	import { resolve } from "$app/paths";
 	import RdpViewer from "$lib/components/RdpViewer.svelte";
-	import type { Game } from "$lib/game";
+	import type { Game, GameState } from "$lib/game";
 	import type { StreamSession } from "$lib/stream";
 	import type { StreamStatusDto } from "$lib/api-types";
+	import { getI18n, type MessageKey } from "$lib/i18n";
+
+	const i18n = getI18n();
+	const percentFormat = $derived(new Intl.NumberFormat(i18n.locale, { style: "percent" }));
+
+	type ActionMessage = { messageKey?: MessageKey; gameState?: GameState };
+
+	const outputLabels = new Map<string, MessageKey>([
+		["rdp", "streamOutput.rdp"],
+		["sunshine", "streamOutput.sunshine"],
+		["vnc-view", "streamOutput.vnc-view"]
+	]);
 
 	let {
 		data,
 		form
 	}: {
 		data: { game: Game; session: StreamSession | null };
-		form:
-			| {
-					message?: string;
-					stopped?: boolean;
-			  }
-			| undefined;
+		form: (ActionMessage & { stopped?: boolean }) | undefined;
 	} = $props();
 
 	let session = $state<StreamSession | null>(untrack(() => data.session));
 	let pollSessionId = $derived(session?.id);
-	let pollError = $state<string | null>(null);
+	let pollError = $state<MessageKey | null>(null);
 	let stopped = $state(false);
 	let startForm: HTMLFormElement | undefined = $state();
-	let startError = $state<string | null>(null);
+	let startError = $state<ActionMessage | null>(untrack(() => form ?? null));
 	let openedGameId: string | undefined;
 	let startAttempt: symbol | undefined;
 
@@ -49,15 +56,15 @@
 		openedGameId = id;
 		session = data.session;
 		pollError = null;
-		startError = null;
+		startError = form?.messageKey ? form : null;
 		stopped = !!form?.stopped;
 
-		if (state !== "Ready" || session || stopped) return;
+		if (state !== "Ready" || session || stopped || startError) return;
 		await tick();
 		if (openedGameId === id) startForm?.requestSubmit();
 	});
 
-	const launch: SubmitFunction<{ startedSession: StreamSession }, { message: string }> = ({ cancel }) => {
+	const launch: SubmitFunction<{ startedSession: StreamSession }, ActionMessage> = ({ cancel }) => {
 		if (startAttempt) {
 			cancel();
 			return;
@@ -81,7 +88,7 @@
 				session = started;
 				await update({ invalidateAll: false, reset: false });
 			} else {
-				startError = (result.type === "failure" && result.data?.message) || "Failed to start session.";
+				startError = (result.type === "failure" && result.data) || { messageKey: "stream.startFailed" };
 			}
 		};
 	};
@@ -110,7 +117,7 @@
 				const response = await fetch(`/ui-api/stream/${sessionId}?action=ping`, { method: "POST" });
 				if (cancelled) return;
 				if (response.status === 404) {
-					pollError = "Session ended.";
+					pollError = "stream.sessionEnded";
 					session = null;
 					return;
 				}
@@ -125,7 +132,7 @@
 				};
 				pollError = null;
 			} catch {
-				if (!cancelled) pollError = "Lost connection to the station.";
+				if (!cancelled) pollError = "stream.connectionLost";
 			} finally {
 				if (!cancelled && session?.id === sessionId) timer = setTimeout(poll, POLL_INTERVAL_MS);
 			}
@@ -174,12 +181,12 @@
 </script>
 
 <svelte:head>
-	<title>{data.game.name} — Stream — Emulation Station</title>
+	<title>{i18n.t("stream.title", { game: data.game.name })}</title>
 </svelte:head>
 
 <div class="container mx-auto max-w-4xl px-4 py-6">
 	<a href={resolve("/games")} class="mb-6 inline-block text-sm opacity-60 hover:opacity-100">
-		← Back to Game Library
+		← {i18n.t("stream.back")}
 	</a>
 
 	<h1 class="mb-2 text-3xl font-bold">{data.game.name}</h1>
@@ -188,14 +195,18 @@
 		{#if data.game.state !== "Ready"}
 			<!-- Game is not Ready — can't start a session. -->
 			<div class="rounded-lg border border-surface-300 bg-surface-100-900 p-6 text-center opacity-70">
-				<p class="text-lg">This game is not ready to play yet.</p>
+				<p class="text-lg">{i18n.t("stream.gameNotReady")}</p>
 				{#if data.game.state === "Downloading" && data.game.progressPercent !== null}
 					<div class="mx-auto mt-4 h-2 max-w-md overflow-hidden rounded-full bg-surface-300-700">
 						<div class="h-full rounded-full bg-primary-500" style="width: {data.game.progressPercent}%"></div>
 					</div>
-					<p class="mt-2 text-sm opacity-60">Downloading… {data.game.progressPercent}%</p>
+					<p class="mt-2 text-sm opacity-60">
+						{i18n.t("games.downloading", { progress: percentFormat.format(data.game.progressPercent / 100) })}
+					</p>
 				{:else}
-					<p class="mt-2 text-sm opacity-60">State: {data.game.state}</p>
+					<p class="mt-2 text-sm opacity-60">
+						{i18n.t("stream.gameState", { state: i18n.t(`gameState.${data.game.state}`) })}
+					</p>
 				{/if}
 			</div>
 		{:else}
@@ -207,12 +218,17 @@
 				class="rounded-lg border border-surface-300 bg-surface-100-900 p-6 text-center"
 			>
 				{#if startError || pollError || stopped}
-					<p class="mb-4 text-lg" role="status">{startError ?? pollError ?? "Session stopped."}</p>
-					<button type="submit" class="btn preset-filled-primary-500">Try Again</button>
+					<p class="mb-4 text-lg" role="status">
+						{i18n.t(startError?.messageKey ?? pollError ?? "stream.sessionStopped")}
+						{#if startError?.gameState}
+							{i18n.t("stream.gameState", { state: i18n.t(`gameState.${startError.gameState}`) })}
+						{/if}
+					</p>
+					<button type="submit" class="btn preset-filled-primary-500">{i18n.t("stream.tryAgain")}</button>
 				{:else}
-					<p class="text-lg opacity-80" role="status">Session starting…</p>
+					<p class="text-lg opacity-80" role="status">{i18n.t("stream.starting")}</p>
 					<noscript>
-						<button type="submit" class="btn preset-filled-primary-500">Start Session</button>
+						<button type="submit" class="btn preset-filled-primary-500">{i18n.t("stream.start")}</button>
 					</noscript>
 				{/if}
 			</form>
@@ -228,14 +244,14 @@
 						: "opacity-60"}
 
 		<div class="mb-4 flex items-center gap-3">
-			<span class="text-sm opacity-60">Session</span>
+			<span class="text-sm opacity-60">{i18n.t("stream.session")}</span>
 			<code class="bg-surface-100-800 rounded px-2 py-0.5 text-xs">{session.id.slice(0, 8)}</code>
-			<span class="text-sm font-medium {statusColor}">{session.status}</span>
+			<span class="text-sm font-medium {statusColor}">{i18n.t(`streamStatus.${session.status}`)}</span>
 			{#if pollError}
-				<span class="text-sm text-error-500">{pollError}</span>
+				<span class="text-sm text-error-500">{i18n.t(pollError)}</span>
 			{/if}
 			{#if !session.emulationSupported}
-				<span class="text-sm text-warning-500">Emulation not supported on this station</span>
+				<span class="text-sm text-warning-500">{i18n.t("stream.emulationUnavailable")}</span>
 			{/if}
 		</div>
 
@@ -249,13 +265,15 @@
 			{:else}
 				<div class="flex aspect-video w-full flex-col items-center justify-center bg-surface-100-900">
 					<p class="text-lg opacity-60">
-						{session.status === "Starting"
-							? "Session starting…"
-							: session.status === "Running" && activeStream === "vnc" && !viewerLoadFailed
-								? "Connecting to console…"
-								: "Console view unavailable"}
+						{i18n.t(
+							session.status === "Starting"
+								? "stream.starting"
+								: session.status === "Running" && activeStream === "vnc" && !viewerLoadFailed
+									? "console.connecting"
+									: "stream.consoleUnavailable"
+						)}
 					</p>
-					<p class="mt-1 text-sm opacity-40">Connect via Moonlight using the details below</p>
+					<p class="mt-1 text-sm opacity-40">{i18n.t("stream.moonlightHint")}</p>
 				</div>
 			{/if}
 			{#if session.status === "Running" && rdpOutput && vncOutput}
@@ -267,7 +285,7 @@
 								? 'preset-filled-primary-500'
 								: ''}"
 							aria-pressed={activeStream === kind}
-							title={kind === "rdp" ? "RDP console" : "VNC console"}
+							title={i18n.t(kind === "rdp" ? "console.rdp" : "console.vnc")}
 							onclick={() => (streamSelection = kind)}
 						>
 							{kind}
@@ -279,24 +297,25 @@
 
 		<div class="grid gap-8 md:grid-cols-2">
 			<div>
-				<h2 class="mb-3 text-xl font-semibold">Connecting via Moonlight</h2>
+				<h2 class="mb-3 text-xl font-semibold">{i18n.t("stream.moonlightTitle")}</h2>
 				<ol class="list-inside list-decimal space-y-2 text-sm">
-					<li>Ensure Moonlight is installed on your device.</li>
+					<li>{i18n.t("stream.moonlightInstall")}</li>
 					<li>
-						Add a new PC with the server address:
+						{i18n.t("stream.moonlightAddress")}
 						<code class="bg-surface-100-800 rounded px-2 py-0.5">
 							{sunshineOutput?.connectionInfo.host ?? import.meta.env.VITE_SUNSHINE_SERVER ?? "localhost"}
 						</code>
 					</li>
-					<li>Select the server and choose this game from the library.</li>
-					<li>Enter the PIN shown below when prompted by Moonlight.</li>
+					<li>{i18n.t("stream.moonlightGame")}</li>
+					<li>{i18n.t("stream.moonlightPin")}</li>
 				</ol>
 
 				{#if session.outputs.length > 0}
 					<div class="mt-4 space-y-2 text-sm">
 						{#each session.outputs as output (output.id)}
+							{@const label = outputLabels.get(output.id)}
 							<div class="rounded-lg border border-surface-300 bg-surface-100-900 px-4 py-2">
-								<span class="font-medium">{output.displayName}</span>
+								<span class="font-medium">{label ? i18n.t(label) : output.displayName}</span>
 								<code class="ml-2 opacity-60">
 									{output.connectionInfo.host}:{output.connectionInfo.port}
 								</code>
@@ -307,40 +326,43 @@
 			</div>
 
 			<div>
-				<h2 class="mb-3 text-xl font-semibold">Enter PIN</h2>
+				<h2 class="mb-3 text-xl font-semibold">{i18n.t("stream.enterPin")}</h2>
 				<form method="POST" action="?/pair" use:enhance>
 					<input type="hidden" name="sessionId" value={session.id} />
 					<div class="mb-3 flex gap-2">
 						<input
 							type="text"
 							name="pin"
-							placeholder="Enter PIN"
+							placeholder={i18n.t("stream.enterPin")}
+							aria-label={i18n.t("stream.enterPin")}
 							class="input flex-1"
 							required
 							pattern={"\\d{4,6}"}
-							title="Enter a 4-6 digit PIN"
+							title={i18n.t("stream.pinFormat")}
 							disabled={session.status !== "Running"}
 						/>
 						<button type="submit" class="btn cursor-pointer preset-filled" disabled={session.status !== "Running"}>
-							Submit
+							{i18n.t("stream.submitPin")}
 						</button>
 					</div>
 
-					{#if form?.message}
+					{#if form?.messageKey}
 						<div class="rounded border border-success-400 bg-success-300-700 px-4 py-2 text-sm text-success-50">
-							{form.message}
+							{i18n.t(form.messageKey)}
 						</div>
 					{/if}
 				</form>
 
 				{#if session.status === "Starting"}
-					<p class="mt-2 text-sm opacity-60">Waiting for the session to start…</p>
+					<p class="mt-2 text-sm opacity-60">{i18n.t("stream.waiting")}</p>
 				{/if}
 
 				<div class="mt-6">
 					<form method="POST" action="?/stop" use:enhance>
 						<input type="hidden" name="sessionId" value={session.id} />
-						<button type="submit" class="btn cursor-pointer preset-filled-error-700-300"> Stop Session </button>
+						<button type="submit" class="btn cursor-pointer preset-filled-error-700-300">
+							{i18n.t("stream.stop")}
+						</button>
 					</form>
 				</div>
 			</div>

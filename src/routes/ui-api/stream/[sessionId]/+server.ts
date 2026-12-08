@@ -1,5 +1,6 @@
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
+import { getRequestMessage } from "$lib/server/messages";
 import { getStream, pingStream, stopStream } from "$lib/server/station-api";
 
 /**
@@ -14,7 +15,7 @@ import { getStream, pingStream, stopStream } from "$lib/server/station-api";
 export const GET: RequestHandler = async ({ params, fetch, cookies }) => {
 	const session = await getStream({ fetch, cookies }, params.sessionId);
 	if (!session) {
-		return json({ message: "Session not found." }, { status: 404 });
+		return json({ message: await getRequestMessage("stream.sessionMissing") }, { status: 404 });
 	}
 	return json(session);
 };
@@ -25,7 +26,7 @@ export const POST: RequestHandler = async ({ params, fetch, cookies, url }) => {
 	if (action === "ping") {
 		const session = await pingStream({ fetch, cookies }, params.sessionId);
 		if (!session) {
-			return json({ message: "Session not found — it may have ended." }, { status: 404 });
+			return json({ message: await getRequestMessage("stream.sessionNotFound") }, { status: 404 });
 		}
 		return json(session);
 	}
@@ -35,5 +36,5 @@ export const POST: RequestHandler = async ({ params, fetch, cookies, url }) => {
 		return json({ stopped: true });
 	}
 
-	return json({ message: "Unknown action. Use ?action=ping or ?action=stop." }, { status: 400 });
+	return json({ message: await getRequestMessage("error.unknownStreamAction") }, { status: 400 });
 };

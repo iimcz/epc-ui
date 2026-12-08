@@ -2,25 +2,33 @@
 	import { resolve } from "$app/paths";
 	import { Combobox, Portal, useListCollection } from "@skeletonlabs/skeleton-svelte";
 	import type { Game } from "$lib/game";
+	import { getI18n } from "$lib/i18n";
+
+	const i18n = getI18n();
 
 	let { data }: { data: { games: Game[] } } = $props();
 
 	type OrderOption = { label: string; value: string };
 
-	const orderOptions: OrderOption[] = [
-		{ label: "Name (A → Z)", value: "name-asc" },
-		{ label: "Name (Z → A)", value: "name-desc" },
-		{ label: "Date Added (Newest)", value: "date-desc" },
-		{ label: "Date Added (Oldest)", value: "date-asc" }
-	];
+	const orderOptions = $derived<OrderOption[]>([
+		{ label: i18n.t("games.nameAsc"), value: "name-asc" },
+		{ label: i18n.t("games.nameDesc"), value: "name-desc" },
+		{ label: i18n.t("games.dateDesc"), value: "date-desc" },
+		{ label: i18n.t("games.dateAsc"), value: "date-asc" }
+	]);
 
 	let selected = $state<string[]>(["name-asc"]);
 	let search = $state("");
-	const collection = useListCollection({
-		items: orderOptions,
-		itemToString: (o: OrderOption) => o.label,
-		itemToValue: (o: OrderOption) => o.value
-	});
+	const collection = $derived(
+		useListCollection({
+			items: orderOptions,
+			itemToString: (o) => o.label,
+			itemToValue: (o) => o.value
+		})
+	);
+	const collator = $derived(new Intl.Collator(i18n.locale));
+	const dateFormat = $derived(new Intl.DateTimeFormat(i18n.locale, { dateStyle: "medium" }));
+	const percentFormat = $derived(new Intl.NumberFormat(i18n.locale, { style: "percent" }));
 
 	function getSortedGames(order: string, searchTerm: string, games: Game[]): Game[] {
 		const term = searchTerm.trim().toLowerCase();
@@ -29,9 +37,9 @@
 		return filtered.sort((a, b) => {
 			switch (order) {
 				case "name-asc":
-					return a.name.localeCompare(b.name);
+					return collator.compare(a.name, b.name);
 				case "name-desc":
-					return b.name.localeCompare(a.name);
+					return collator.compare(b.name, a.name);
 				case "date-desc":
 					return b.importedAt.getTime() - a.importedAt.getTime();
 				case "date-asc":
@@ -55,40 +63,50 @@
 </script>
 
 <svelte:head>
-	<title>Games — Emulation Station</title>
+	<title>{i18n.t("games.title")}</title>
 </svelte:head>
 
 <div class="container mx-auto px-4 py-6">
 	<div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-		<h1 class="text-2xl font-bold">Game Library</h1>
+		<h1 class="text-2xl font-bold">{i18n.t("games.heading")}</h1>
 
 		<div class="flex gap-4">
-			<input type="search" placeholder="Search games..." class="input max-w-[240px]" bind:value={search} />
+			<input
+				type="search"
+				placeholder={i18n.t("games.search")}
+				aria-label={i18n.t("games.search")}
+				class="input max-w-[240px]"
+				bind:value={search}
+			/>
 
-			<Combobox
-				class="max-w-[220px]"
-				placeholder="Order by..."
-				value={selected}
-				onValueChange={(e) => (selected = e.value)}
-				{collection}
-			>
-				<Combobox.Control>
-					<Combobox.Input />
-					<Combobox.Trigger />
-				</Combobox.Control>
-				<Portal>
-					<Combobox.Positioner>
-						<Combobox.Content>
-							{#each orderOptions as option (option.value)}
-								<Combobox.Item item={option}>
-									<Combobox.ItemText>{option.label}</Combobox.ItemText>
-									<Combobox.ItemIndicator />
-								</Combobox.Item>
-							{/each}
-						</Combobox.Content>
-					</Combobox.Positioner>
-				</Portal>
-			</Combobox>
+			<!-- The combobox caches the label of its selected item. -->
+			{#key i18n.locale}
+				<Combobox
+					class="max-w-[220px]"
+					placeholder={i18n.t("games.orderBy")}
+					translations={{ triggerLabel: i18n.t("games.toggleSortOptions") }}
+					value={selected}
+					onValueChange={(e) => (selected = e.value)}
+					{collection}
+				>
+					<Combobox.Control>
+						<Combobox.Input aria-label={i18n.t("games.orderBy")} />
+						<Combobox.Trigger />
+					</Combobox.Control>
+					<Portal>
+						<Combobox.Positioner>
+							<Combobox.Content>
+								{#each orderOptions as option (option.value)}
+									<Combobox.Item item={option}>
+										<Combobox.ItemText>{option.label}</Combobox.ItemText>
+										<Combobox.ItemIndicator />
+									</Combobox.Item>
+								{/each}
+							</Combobox.Content>
+						</Combobox.Positioner>
+					</Portal>
+				</Combobox>
+			{/key}
 		</div>
 	</div>
 
@@ -96,7 +114,7 @@
 		<div
 			class="flex h-64 items-center justify-center rounded-lg border border-surface-300 bg-surface-100-900 text-lg opacity-60"
 		>
-			No games found.
+			{i18n.t("games.empty")}
 		</div>
 	{:else}
 		<div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -121,11 +139,7 @@
 						<article class="space-y-2 p-4">
 							<h2 class="h6">{game.name}</h2>
 							<p class="text-xs opacity-60">
-								Added {game.importedAt.toLocaleDateString("en-US", {
-									year: "numeric",
-									month: "short",
-									day: "numeric"
-								})}
+								{i18n.t("games.added", { date: dateFormat.format(game.importedAt) })}
 							</p>
 						</article>
 					</a>
@@ -148,9 +162,11 @@
 										style="width: {game.progressPercent}%"
 									></div>
 								</div>
-								<p class="text-xs opacity-60">Downloading… {game.progressPercent}%</p>
+								<p class="text-xs opacity-60">
+									{i18n.t("games.downloading", { progress: percentFormat.format(game.progressPercent / 100) })}
+								</p>
 							{:else}
-								<p class="text-xs opacity-60">{game.state}</p>
+								<p class="text-xs opacity-60">{i18n.t(`gameState.${game.state}`)}</p>
 							{/if}
 						</article>
 					</div>

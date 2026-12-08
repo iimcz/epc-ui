@@ -1,8 +1,8 @@
-import { error } from "@sveltejs/kit";
 import type { Cookies } from "@sveltejs/kit";
 import { STATION_API_URL } from "./env";
 import { getAccessToken, getRefreshToken, setTokenCookies, clearTokenCookies } from "./auth";
 import { refreshTokenPair } from "./tms-auth";
+import { localizedError } from "./messages";
 import type { GameDto, StreamStatusDto, StationInfoDto, MeDto } from "$lib/api-types";
 
 /** Context passed to every station API call: SvelteKit's fetch + cookies. */
@@ -30,7 +30,7 @@ async function stationFetch(ctx: StationContext, path: string, init?: RequestIni
 			}
 		});
 	} catch {
-		throw error(503, "Cannot reach the emulation station. Is it running?");
+		throw await localizedError(503, "error.stationUnreachable");
 	}
 
 	if (response.status === 401 && !isRetry) {
@@ -43,19 +43,10 @@ async function stationFetch(ctx: StationContext, path: string, init?: RequestIni
 			}
 		}
 		clearTokenCookies(ctx.cookies);
-		throw error(401, "Session expired. Please log in again.");
+		throw await localizedError(401, "error.sessionExpired");
 	}
 
 	return response;
-}
-
-async function readErrorMessage(response: Response, fallback: string): Promise<string> {
-	try {
-		const body = (await response.json()) as { message?: string };
-		return body.message ?? fallback;
-	} catch {
-		return fallback;
-	}
 }
 
 // ── Auth introspection (anonymous) ──────────────────────────────────────────
@@ -63,7 +54,7 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
 /** Anonymous — no token needed. Used by hooks to detect auth mode. */
 export async function getAuthMe(): Promise<MeDto> {
 	const response = await fetch(`${STATION_API_URL}/api/auth/me`);
-	if (!response.ok) throw error(response.status, "Failed to get auth info.");
+	if (!response.ok) throw await localizedError(response.status, "error.authInfo");
 	return (await response.json()) as MeDto;
 }
 
@@ -71,14 +62,14 @@ export async function getAuthMe(): Promise<MeDto> {
 
 export async function getGames(ctx: StationContext): Promise<GameDto[]> {
 	const response = await stationFetch(ctx, "/api/games");
-	if (!response.ok) throw error(response.status, await readErrorMessage(response, "Failed to load games."));
+	if (!response.ok) throw await localizedError(response.status, "error.loadGames");
 	return (await response.json()) as GameDto[];
 }
 
 export async function getGame(ctx: StationContext, id: string): Promise<GameDto | null> {
 	const response = await stationFetch(ctx, `/api/games/${encodeURIComponent(id)}`);
 	if (response.status === 404) return null;
-	if (!response.ok) throw error(response.status, await readErrorMessage(response, "Failed to load game."));
+	if (!response.ok) throw await localizedError(response.status, "error.loadGame");
 	return (await response.json()) as GameDto;
 }
 
@@ -89,23 +80,23 @@ export async function startStream(ctx: StationContext, gameId: string): Promise<
 		method: "POST",
 		body: JSON.stringify({ gameId })
 	});
-	if (!response.ok) {
-		throw error(response.status, await readErrorMessage(response, "Failed to start session."));
-	}
+	if (response.status === 404) throw await localizedError(404, "stream.gameNotFound");
+	if (response.status === 501) throw await localizedError(501, "stream.emulationUnavailable");
+	if (!response.ok) throw await localizedError(response.status, "stream.startFailed");
 	return (await response.json()) as StreamStatusDto;
 }
 
 export async function listStreams(ctx: StationContext, gameId?: string): Promise<StreamStatusDto[]> {
 	const query = gameId ? `?gameId=${encodeURIComponent(gameId)}` : "";
 	const response = await stationFetch(ctx, `/api/stream${query}`);
-	if (!response.ok) throw error(response.status, await readErrorMessage(response, "Failed to list sessions."));
+	if (!response.ok) throw await localizedError(response.status, "error.listSessions");
 	return (await response.json()) as StreamStatusDto[];
 }
 
 export async function getStream(ctx: StationContext, sessionId: string): Promise<StreamStatusDto | null> {
 	const response = await stationFetch(ctx, `/api/stream/${encodeURIComponent(sessionId)}`);
 	if (response.status === 404) return null;
-	if (!response.ok) throw error(response.status, await readErrorMessage(response, "Failed to get session."));
+	if (!response.ok) throw await localizedError(response.status, "error.getSession");
 	return (await response.json()) as StreamStatusDto;
 }
 
@@ -115,7 +106,7 @@ export async function pingStream(ctx: StationContext, sessionId: string): Promis
 		method: "POST"
 	});
 	if (response.status === 404) return null;
-	if (!response.ok) throw error(response.status, await readErrorMessage(response, "Failed to ping session."));
+	if (!response.ok) throw await localizedError(response.status, "error.pingSession");
 	return (await response.json()) as StreamStatusDto;
 }
 
@@ -124,7 +115,7 @@ export async function stopStream(ctx: StationContext, sessionId: string): Promis
 		method: "POST"
 	});
 	if (response.status === 404) return; // Already gone
-	if (!response.ok) throw error(response.status, await readErrorMessage(response, "Failed to stop session."));
+	if (!response.ok) throw await localizedError(response.status, "error.stopSession");
 }
 
 /**
@@ -139,7 +130,7 @@ export async function sendStreamCommand(ctx: StationContext, sessionId: string, 
 		body
 	});
 	if (response.status === 404) return null;
-	if (!response.ok) throw error(response.status, await readErrorMessage(response, "Failed to send command."));
+	if (!response.ok) throw await localizedError(response.status, "error.sendCommand");
 	return await response.json();
 }
 
@@ -147,6 +138,6 @@ export async function sendStreamCommand(ctx: StationContext, sessionId: string, 
 
 export async function getStationInfo(ctx: StationContext): Promise<StationInfoDto> {
 	const response = await stationFetch(ctx, "/api/station/info");
-	if (!response.ok) throw error(response.status, await readErrorMessage(response, "Failed to load station info."));
+	if (!response.ok) throw await localizedError(response.status, "error.stationInfo");
 	return (await response.json()) as StationInfoDto;
 }

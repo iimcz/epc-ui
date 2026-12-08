@@ -23,12 +23,12 @@ export const actions: Actions = {
 		const password = data.get("password")?.toString() ?? "";
 
 		if (!username || !password) {
-			return fail(400, { message: "Username and password are required.", username });
+			return fail(400, { messageKey: "login.credentialsRequired", username });
 		}
 
 		const pair = await login(username, password);
 		if (!pair) {
-			return fail(401, { message: "Invalid username or password.", username });
+			return fail(401, { messageKey: "login.invalidCredentials", username });
 		}
 
 		setTokenCookies(cookies, pair);

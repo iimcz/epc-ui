@@ -1,5 +1,7 @@
 import type { Handle } from "@sveltejs/kit";
+import { sequence } from "@sveltejs/kit/hooks";
 import { PUBLIC_ROUTES } from "$lib/auth";
+import { handleLocale } from "$lib/i18n";
 import { ACCESS_TOKEN_COOKIE } from "$lib/server/auth";
 import { getAuthMe } from "$lib/server/station-api";
 
@@ -23,7 +25,7 @@ async function detectAuthMode(): Promise<"None" | "Jwt"> {
 	}
 }
 
-export const handle: Handle = async ({ event, resolve }) => {
+const handleAuth: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
 
 	// Cross-origin isolation is required for the FreeRDP WASM client's
@@ -70,3 +72,5 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	return resolveIsolated();
 };
+
+export const handle = sequence(handleAuth, handleLocale);
