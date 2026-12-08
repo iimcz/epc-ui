@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from "svelte";
+	import { onMount } from "svelte";
 	import Maximize from "@lucide/svelte/icons/maximize";
 	import Minimize from "@lucide/svelte/icons/minimize";
 
@@ -61,7 +61,6 @@
 
 	let wrapper: HTMLDivElement;
 	let canvas: HTMLCanvasElement;
-	let module: EmscriptenModule | null = null;
 	let connected = $state(false);
 	let hasConnected = false;
 	let error = $state<string | null>(null);
@@ -88,10 +87,14 @@
 	// switch, or a reconnect) throws "redeclaration of let ...". Instead the
 	// source is fetched once and executed inside a fresh function scope per
 	// attempt: the bindings stay local and re-execution is always safe.
-	function loadModule(): Promise<EmscriptenModule> {
+	function loadModule(): Promise<EmscriptenModule | null> {
 		return loadGlueSource().then(
 			(source) =>
-				new Promise<EmscriptenModule>((resolve, reject) => {
+				new Promise<EmscriptenModule | null>((resolve, reject) => {
+					if (destroyed) {
+						resolve(null);
+						return;
+					}
 					const m: EmscriptenModule = {
 						canvas,
 						// Emscripten's browser socket layer connects every POSIX socket to
@@ -179,8 +182,10 @@
 		attemptEnded = false;
 		closeStaleSockets();
 		try {
-			module = await loadModule();
+			const module = await loadModule();
+			if (destroyed || !module) return;
 			module.websocket?.on?.("open", () => {
+				if (destroyed || attemptEnded) return;
 				if (connectWatchdog) {
 					clearTimeout(connectWatchdog);
 					connectWatchdog = null;
@@ -196,20 +201,10 @@
 			// the attempt so the retry loop keeps opening fresh connections instead
 			// of hanging on the first one forever.
 			connectWatchdog = setTimeout(() => handleEnd("WebSocket connect timeout"), CONNECT_TIMEOUT_MS);
-			// With ASYNCIFY, callMain does NOT block — it returns a Promise that
-			// settles when the RDP session ends. The attempt stays in flight until
-			// that settles; treating the call as synchronous would end the attempt
-			// immediately and spawn a second client that kicks the first one off
-			// the server (ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION).
-			const result = module.callMain?.(RDP_ARGS);
-			if (result instanceof Promise) {
-				result.then(
-					() => handleEnd("session ended"),
-					(e: unknown) => handleEnd(e instanceof Error ? e.message : String(e))
-				);
-			} else {
-				handleEnd("session ended");
-			}
+			// ASYNCIFY can return from callMain when FreeRDP yields to the browser.
+			// The WebSocket events and connect watchdog determine the connection lifetime.
+			if (!module.callMain) throw new Error("RDP client entry point is missing");
+			await module.callMain([...RDP_ARGS]);
 		} catch (e) {
 			handleEnd(e instanceof Error ? e.message : String(e));
 		}
@@ -226,12 +221,12 @@
 		connected = false;
 		// Don't alarm the user while the bridge simply isn't up yet on the first tries.
 		if (hasConnected) error = `Connection lost (${reason}).`;
-		scheduleReconnect();
+		scheduleReconnect(reason);
 	}
 
-	function scheduleReconnect() {
+	function scheduleReconnect(reason: string) {
 		if (destroyed || retryTimer) return;
-		console.warn(`[RdpViewer] attempt ${attempts} failed, remounting viewer in ${RECONNECT_DELAY_MS / 1000}s`);
+		console.warn(`[RdpViewer] connection ended (${reason}), remounting viewer in ${RECONNECT_DELAY_MS / 1000}s`);
 		retryTimer = setTimeout(() => {
 			retryTimer = null;
 			onreconnect();
@@ -346,21 +341,18 @@
 		resizeObserver = new ResizeObserver(fitCanvas);
 		resizeObserver.observe(wrapper);
 		connect();
-	});
 
-	onDestroy(() => {
-		destroyed = true;
-		document.removeEventListener("fullscreenchange", onFullscreenChange);
-		window.removeEventListener("pagehide", closeStaleSockets);
-		if (retryTimer) clearTimeout(retryTimer);
-		if (connectWatchdog) clearTimeout(connectWatchdog);
-		closeStaleSockets();
-		resizeObserver?.disconnect();
-		glueGuard?.disconnect();
-		// The wasm runtime has no clean shutdown hook exported — abandon it; the
-		// WebSocket closes with the page/module teardown.
-		module = null;
-		delete (window as unknown as { Module?: EmscriptenModule }).Module;
+		return () => {
+			destroyed = true;
+			document.removeEventListener("fullscreenchange", onFullscreenChange);
+			window.removeEventListener("pagehide", closeStaleSockets);
+			if (retryTimer) clearTimeout(retryTimer);
+			if (connectWatchdog) clearTimeout(connectWatchdog);
+			closeStaleSockets();
+			resizeObserver?.disconnect();
+			glueGuard?.disconnect();
+			delete (window as unknown as { Module?: EmscriptenModule }).Module;
+		};
 	});
 </script>
 
