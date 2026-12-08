@@ -60,7 +60,7 @@
 	// syntax — /w and /h were dropped in v3 (they only produced "Unsupported
 	// command line syntax" warnings and left the desktop size 0x0, which is
 	// where the 'width: NaNpx' console errors came from).
-	const RDP_ARGS = ["/v:127.0.0.1:3389", "/sec:tls", "/cert:ignore", "/u:", "/p:", "/size:1280x720"];
+	const RDP_ARGS = ["/v:127.0.0.1:3389", "/sec:tls", "/cert:ignore", "/u:", "/p:", "/audio", "/size:1280x720"];
 
 	let wrapper: HTMLDivElement;
 	let canvas: HTMLCanvasElement;
