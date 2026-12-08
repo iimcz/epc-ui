@@ -26,9 +26,24 @@ async function detectAuthMode(): Promise<"None" | "Jwt"> {
 export const handle: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
 
+	// Cross-origin isolation is required for the FreeRDP WASM client's
+	// SharedArrayBuffer (pthreads). Applied to every response; the app only
+	// loads same-origin subresources, so require-corp is safe here. CORP is
+	// needed as well: under require-corp, Chrome also demands a
+	// Cross-Origin-Resource-Policy header on the pthread Worker script
+	// (sdl-freerdp.js), even though it is same-origin — without it every
+	// worker fails to load with an opaque error event.
+	const resolveIsolated = async () => {
+		const response = await resolve(event);
+		response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+		response.headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+		response.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+		return response;
+	};
+
 	// UI API proxy routes handle auth themselves (they forward the token).
 	if (path.startsWith("/ui-api/")) {
-		return resolve(event);
+		return resolveIsolated();
 	}
 
 	const authMode = await detectAuthMode();
@@ -39,7 +54,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (path === "/login") {
 			return new Response(null, { status: 302, headers: { Location: "/games" } });
 		}
-		return resolve(event);
+		return resolveIsolated();
 	}
 
 	// JWT mode: guard routes.
@@ -53,5 +68,5 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return new Response(null, { status: 302, headers: { Location: "/login" } });
 	}
 
-	return resolve(event);
+	return resolveIsolated();
 };

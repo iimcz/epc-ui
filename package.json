@@ -7,8 +7,10 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"preview": "vite preview",
+		"start": "node server.js",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"build:freerdp-wasm": "docker build -f docker/freerdp-wasm.Dockerfile --output type=local,dest=static/rdp-wasm .",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write ."
@@ -40,6 +42,8 @@
 		"vite": "^8.0.16"
 	},
 	"dependencies": {
-		"@novnc/novnc": "^1.7.0"
+		"@novnc/novnc": "^1.7.0",
+		"@types/ws": "^8.18.2",
+		"ws": "^8.23.1"
 	}
 }
