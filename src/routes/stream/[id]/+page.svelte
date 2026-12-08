@@ -4,6 +4,7 @@
 	import { resolve } from "$app/paths";
 	import { Dialog, Portal } from "@skeletonlabs/skeleton-svelte";
 	import XIcon from "@lucide/svelte/icons/x";
+	import RdpViewer from "$lib/components/RdpViewer.svelte";
 	import VncViewer from "$lib/components/VncViewer.svelte";
 	import type { Game } from "$lib/game";
 	import type { StreamSession } from "$lib/stream";
@@ -152,6 +153,21 @@
 	const sunshineOutput = $derived(session?.outputs.find((o) => o.requiresPinPairing));
 	const rdpOutput = $derived(session?.outputs.find((o) => o.id === "rdp"));
 	const vncOutput = $derived(session?.outputs.find((o) => o.id === "vnc-view"));
+
+	// Console stream selection: RDP is the interactive primary; VNC (view-only) is
+	// the fallback when RDP fails. The selector is only shown when both exist.
+	type StreamKind = "rdp" | "vnc";
+	let streamSelection = $state<StreamKind>("rdp");
+	// Bumped by RdpViewer's onreconnect to force a full remount — remounting is
+	// the reliable way to get a fresh RDP WebSocket connection.
+	let rdpRemountKey = $state(0);
+	// Fall back to whichever stream exists if the selected one is missing.
+	const activeStream = $derived.by((): StreamKind | null => {
+		if (streamSelection === "rdp" && rdpOutput) return "rdp";
+		if (vncOutput) return "vnc";
+		if (rdpOutput) return "rdp";
+		return null;
+	});
 </script>
 
 <svelte:head>
@@ -238,12 +254,39 @@
 			{/if}
 		</div>
 
-		<!-- View-only console: QEMU's VNC server over WebSocket, rendered by noVNC.
-		     The raw VNC TCP listener binds to a per-session loopback address (never
-		     exposed); only the WebSocket port is reachable from the browser. -->
-		<div class="mb-8 overflow-hidden rounded-lg border border-surface-300">
-			{#if vncOutput && session.status === "Running"}
-				<VncViewer host={vncOutput.connectionInfo.host} port={vncOutput.connectionInfo.port} />
+		<!-- In-browser console: RDP over the per-session WebSocket bridge at
+		     /api/stream/{sessionId}/ws/rdp (plain binary bytes, websockify-style),
+		     rendered by the FreeRDP WASM client (static/rdp-wasm, built via
+		     `npm run build:freerdp-wasm`). The VNC stream stays available as a
+		     video-only fallback via the discreet selector in the viewer's corner. -->
+		<div class="relative mb-8 overflow-hidden rounded-lg border border-surface-300">
+			{#if activeStream && session.status === "Running"}
+				{#if activeStream === "rdp" && rdpOutput}
+					{#key rdpRemountKey}
+						<RdpViewer sessionId={session.id} onreconnect={() => (rdpRemountKey += 1)} />
+					{/key}
+				{:else if vncOutput}
+					<VncViewer host={vncOutput.connectionInfo.host} port={vncOutput.connectionInfo.port} />
+				{/if}
+				{#if rdpOutput && vncOutput}
+					<div class="absolute top-2 left-2 z-10 flex overflow-hidden rounded-md opacity-60 hover:opacity-100">
+						{#each ["rdp", "vnc"] as const as kind (kind)}
+							{@const streamOutput = kind === "rdp" ? rdpOutput : vncOutput}
+							{#if streamOutput}
+								<button
+									type="button"
+									class="btn-icon cursor-pointer preset-tonal-surface px-2 text-xs uppercase {streamSelection === kind
+										? 'preset-filled-primary-500'
+										: ''}"
+									title={kind === "rdp" ? "RDP console (audio/video)" : "VNC console (video)"}
+									onclick={() => (streamSelection = kind)}
+								>
+									{kind}
+								</button>
+							{/if}
+						{/each}
+					</div>
+				{/if}
 			{:else}
 				<div class="flex aspect-video w-full flex-col items-center justify-center bg-surface-100-900">
 					<p class="text-lg opacity-60">
