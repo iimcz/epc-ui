@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ]; then
+	getent passwd emc-ui >/dev/null && userdel emc-ui || true
+	getent group emc-ui >/dev/null && groupdel emc-ui || true
+fi
+
+#DEBHELPER#
+
+exit 0

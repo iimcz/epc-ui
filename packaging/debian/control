@@ -1,0 +1,26 @@
+Source: emulation-station-ui
+Section: web
+Priority: optional
+Maintainer: Emulation Station Team <admin@example.com>
+Build-Depends: debhelper-compat (= 13),
+ nodejs (>= 20),
+ npm
+Standards-Version: 4.7.2
+Homepage: https://github.com/iimcz/emc-ui
+
+Package: emulation-station-ui
+Architecture: any
+# A reverse proxy is expected in front of the app, but not a hard dependency:
+# an example nginx site is shipped (see packaging/nginx.conf.template).
+Depends: nodejs (>= 20),
+ systemd,
+ ${misc:Depends}
+Description: Emulation Station UI - SvelteKit web frontend behind a reverse proxy
+ Emulation Station UI is a SvelteKit (adapter-node) web frontend for the
+ emulation-station backend. It runs behind a reverse proxy (nginx): the
+ Node server binds to 127.0.0.1 and nginx terminates TLS and proxies HTTP
+ plus the RDP WebSocket console stream.
+ .
+ The deployment domain and environment (backend URLs, cookie policy, listen
+ address) are admin-configurable via /etc/emulation-station/ui.env; run
+ emulation-station-reconfigure after changing it to re-render the nginx site.

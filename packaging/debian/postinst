@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+	if ! getent group emc-ui >/dev/null; then
+		groupadd --system emc-ui
+	fi
+	if ! getent passwd emc-ui >/dev/null; then
+		useradd --system --gid emc-ui --home-dir /opt/emulation-station-ui \
+			--shell /usr/sbin/nologin --comment "Emulation Station UI" emc-ui
+	fi
+	chown root:emc-ui /etc/emulation-station
+	chmod 0750 /etc/emulation-station
+	chmod 0640 /etc/emulation-station/ui.env
+	# Render the nginx site from the (admin-editable) env file.
+	emulation-station-reconfigure >/dev/null 2>&1 || true
+fi
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,36 @@
+#!/usr/bin/make -f
+
+APP_STAGE := debian/emulation-station-ui/opt/emulation-station-ui
+PKG := debian/emulation-station-ui
+
+%:
+	dh $@ --with systemd
+
+override_dh_auto_configure:
+
+# SKIP_NPM_CI=1 reuses a pre-populated node_modules for offline builds.
+override_dh_auto_build:
+	./packaging/build-app.sh "$(APP_STAGE)"
+
+override_dh_auto_install:
+	install -d $(PKG)/etc/emulation-station \
+		$(PKG)/etc/nginx/conf.d \
+		$(PKG)/lib/systemd/system \
+		$(PKG)/usr/bin \
+		$(PKG)/usr/sbin
+	install -m 0640 packaging/ui.env $(PKG)/etc/emulation-station/ui.env
+	install -m 0644 packaging/nginx.conf.template $(PKG)/etc/emulation-station/nginx.conf.template
+	sed -e 's|__DOMAIN__|emulation-station.example.com|g' -e 's|__PORT__|3000|g' \
+		packaging/nginx.conf.template > $(PKG)/etc/nginx/conf.d/emulation-station-ui.conf
+	install -m 0644 packaging/emulation-station-ui.service $(PKG)/lib/systemd/system/emulation-station-ui.service
+	install -m 0755 packaging/emulation-station-ui.sh $(PKG)/usr/bin/emulation-station-ui
+	install -m 0755 packaging/emulation-station-reconfigure $(PKG)/usr/sbin/emulation-station-reconfigure
+
+override_dh_auto_test:
+
+override_dh_auto_clean:
+	rm -rf app
+
+override_dh_fixperms:
+	dh_fixperms
+	chmod 0640 $(PKG)/etc/emulation-station/ui.env

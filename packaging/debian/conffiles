@@ -1,0 +1,3 @@
+/etc/emulation-station/ui.env
+/etc/emulation-station/nginx.conf.template
+/etc/nginx/conf.d/emulation-station-ui.conf

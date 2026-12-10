@@ -1,0 +1,37 @@
+#!/bin/sh
+# Re-render the nginx reverse-proxy site from /etc/emulation-station/ui.env
+# and reload nginx. Run this after editing the env file:
+#   emulation-station-reconfigure
+set -eu
+
+ENV_FILE="${EMULATION_STATION_ENV_FILE:-/etc/emulation-station/ui.env}"
+TEMPLATE="${EMULATION_STATION_NGINX_TEMPLATE:-/etc/emulation-station/nginx.conf.template}"
+OUT="${EMULATION_STATION_NGINX_CONF:-/etc/nginx/conf.d/emulation-station-ui.conf}"
+
+if [ ! -r "$ENV_FILE" ]; then
+	echo "emulation-station-reconfigure: cannot read $ENV_FILE" >&2
+	exit 1
+fi
+if [ ! -r "$TEMPLATE" ]; then
+	echo "emulation-station-reconfigure: cannot read $TEMPLATE" >&2
+	exit 1
+fi
+
+set -a
+. "$ENV_FILE"
+set +a
+
+DOMAIN=${DOMAIN:-emulation-station.example.com}
+PORT=${PORT:-3000}
+
+mkdir -p "$(dirname "$OUT")"
+sed -e "s|__DOMAIN__|$DOMAIN|g" -e "s|__PORT__|$PORT|g" "$TEMPLATE" > "$OUT.tmp"
+chmod 0644 "$OUT.tmp"
+mv "$OUT.tmp" "$OUT"
+
+if command -v nginx >/dev/null 2>&1; then
+	nginx -t
+	systemctl reload nginx || echo "emulation-station-reconfigure: warning: nginx reload failed" >&2
+fi
+
+echo "emulation-station-reconfigure: rendered $OUT (server_name $DOMAIN, proxy_pass 127.0.0.1:$PORT)"

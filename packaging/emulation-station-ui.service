@@ -1,0 +1,27 @@
+[Unit]
+Description=Emulation Station UI (SvelteKit web frontend)
+Documentation=https://github.com/iimcz/emc-ui
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=emc-ui
+Group=emc-ui
+WorkingDirectory=/opt/emulation-station-ui
+EnvironmentFile=/etc/emulation-station/ui.env
+ExecStart=/usr/bin/emulation-station-ui
+Restart=on-failure
+RestartSec=5
+SyslogIdentifier=emulation-station-ui
+LimitNOFILE=65536
+
+# The app is read-only at runtime; the reverse proxy (nginx) terminates TLS.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/emulation-station-ui
+
+[Install]
+WantedBy=multi-user.target
